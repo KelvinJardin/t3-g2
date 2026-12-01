@@ -55,6 +55,7 @@ export class Fleet {
   private listeners = new Set<Listener>()
   private openHandler: OpenHandler | null = null
   private flush: ReturnType<typeof setTimeout> | undefined
+  private settingsSave: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly net: Net,
@@ -265,9 +266,12 @@ export class Fleet {
   }
 
   async updateSettings(patch: Partial<NewThreadSettings>) {
-    const settings = { ...this.state.settings, ...patch }
-    this.state = { ...this.state, settings }
-    await saveSettings(this.store, settings)
+    this.state = { ...this.state, settings: { ...this.state.settings, ...patch } }
+    // One save at a time, each writing the settings as they are when it runs: parallel saves of
+    // older snapshots could finish out of order and leave a stale copy on disk.
+    const save = this.settingsSave.catch(() => undefined).then(() => saveSettings(this.store, this.state.settings))
+    this.settingsSave = save
+    await save
     this.recompute(true)
   }
 

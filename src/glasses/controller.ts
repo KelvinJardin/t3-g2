@@ -180,6 +180,10 @@ export class GlassesController {
   private composeModel = ''
   /** The project the compose screen starts the thread in. Swipe to change it; it is saved as the default project. */
   private composeProject = SCRATCH
+  /** Set once the user swipes; until then the compose screen follows the saved default. */
+  private composeSwiped = false
+  /** The project the user stopped on, saved as the default once swiping pauses. */
+  private composeSave: { id: string; timer: ReturnType<typeof setTimeout> } | null = null
   /** The question or approval being answered, and the answers so far. */
   private answer: {
     request: PendingRequest
@@ -1117,9 +1121,8 @@ export class GlassesController {
     this.screen = 'compose'
     this.clearNotice()
     this.composeModel = ''
-    const projects = this.composeProjects()
-    const saved = this.fleet.state.settings.projectId
-    this.composeProject = projects.some(p => p.id === saved) ? saved : SCRATCH
+    this.saveComposeProjectNow()
+    this.composeSwiped = false
     await this.renderCompose()
     const machine = this.fleet.defaultMachine
     if (machine && !this.fleet.state.settings.model) {
@@ -1134,28 +1137,59 @@ export class GlassesController {
     return [{ id: SCRATCH, title: 'No project' }, ...(this.fleet.defaultMachine?.projects() ?? [])]
   }
 
+  /**
+   * Which project the compose screen shows, and the one the new thread uses. Until the user swipes it
+   * follows the saved default. A project that is not on the default machine becomes "No project", but
+   * only once that machine's list has loaded: before then, the saved one is kept (`at` is -1).
+   */
+  private resolveComposeProject() {
+    const projects = this.composeProjects()
+    if (!this.composeSwiped) this.composeProject = this.fleet.state.settings.projectId
+    let at = projects.findIndex(p => p.id === this.composeProject)
+    const loaded = this.fleet.defaultMachine?.loaded ?? true
+    if (at < 0 && loaded) {
+      this.composeProject = SCRATCH
+      at = 0
+    }
+    return { projects, at }
+  }
+
   /** Swipe on the compose screen: the next or previous project, wrapping around. */
   private moveComposeProject(step: number) {
-    const projects = this.composeProjects()
-    const at = Math.max(0, projects.findIndex(p => p.id === this.composeProject))
+    const { projects, at } = this.resolveComposeProject()
+    if (at < 0 || projects.length < 2) return
+    this.composeSwiped = true
     this.composeProject = projects[(at + step + projects.length) % projects.length].id
     void this.renderCompose()
-    // Remember it as the default, so the phone shows it and the next new thread starts here.
-    void this.fleet.updateSettings({ projectId: this.composeProject })
+    // Remember it as the default, so the phone shows it and the next new thread starts here. Only the
+    // project the user stops on is saved, not each one swiped past.
+    if (this.composeSave) clearTimeout(this.composeSave.timer)
+    this.composeSave = { id: this.composeProject, timer: setTimeout(() => this.saveComposeProjectNow(), 1000) }
+  }
+
+  /** Saves the project the user swiped to, if that has not happened yet. */
+  private saveComposeProjectNow() {
+    const save = this.composeSave
+    if (!save) return
+    clearTimeout(save.timer)
+    this.composeSave = null
+    if (save.id !== this.fleet.state.settings.projectId) void this.fleet.updateSettings({ projectId: save.id })
   }
 
   private renderCompose() {
     const machine = this.fleet.defaultMachine
     const settings = this.fleet.state.settings
-    const projects = this.composeProjects()
-    const at = Math.max(0, projects.findIndex(p => p.id === this.composeProject))
+    const { projects, at } = this.resolveComposeProject()
     const model = settings.model || this.composeModel || 'default model'
     const status = this.statusRow(false)
     const idle = !(this.recorder.busy || this.sending || this.hold || this.notice)
-    const count = projects.length > 1 ? `  ${at + 1}/${projects.length}` : ''
+    const canSwipe = at >= 0 && projects.length > 1
+    // The title is shortened on its own so the arrows and the position always fit.
+    const [before, after] = canSwipe ? ['◁ ', ` ▷ ${at + 1}/${projects.length}`] : ['', '']
+    const title = at >= 0 ? projects[at].title : 'Loading projects...'
     const body = [
       `${machine?.record.label ?? '?'}  ·  ${model}`,
-      `${projects.length > 1 ? '◁ ' : ''}${projects[at].title}${projects.length > 1 ? ' ▷' : ''}${count}`,
+      before + fitWidth(title, FULL_W - 8 - textWidth(before + after)) + after,
       '',
       ...(this.composeKind === 'page'
         ? ['Say what this page should show, and how often', 'it should update. A thread builds it and keeps it fresh.']
@@ -1163,7 +1197,7 @@ export class GlassesController {
     ].map(line => fitWidth(line, FULL_W - 8)).join('\n')
     return this.draw('compose', [
       { slot: 'head', x: 0, y: rowY(0), w: FULL_W, h: rowsH(1), text: this.composeKind === 'page' ? '+ New page' : '+ New thread', brightness: BRIGHT },
-      { slot: 'status', x: 0, y: rowY(1), w: FULL_W, h: rowsH(1), text: idle ? (projects.length > 1 ? 'swipe: project  ·  double tap: back' : 'double tap to go back') : status.text, brightness: idle ? DIM : status.brightness },
+      { slot: 'status', x: 0, y: rowY(1), w: FULL_W, h: rowsH(1), text: idle ? (canSwipe ? 'swipe: project  ·  double tap: back' : 'double tap to go back') : status.text, brightness: idle ? DIM : status.brightness },
       { slot: 'body', x: 0, y: rowY(3), w: FULL_W, h: rowsH(7), text: body, brightness: MID },
     ], this.voiceMenu())
   }
@@ -1369,6 +1403,8 @@ export class GlassesController {
     const machine = this.fleet.defaultMachine
     if (!machine) throw new Error('No T3 machine paired.')
     const settings = this.fleet.state.settings
+    // The project on screen; if the list has not loaded yet, the saved default.
+    this.resolveComposeProject()
     const stamp = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     const forPage = this.composeKind === 'page'
     const title = forPage ? `Glasses page ${stamp}` : `Glasses ${stamp}`
@@ -1379,10 +1415,9 @@ export class GlassesController {
     if (forPage) {
       const id = threadPageId(machine.id, threadId)
       const page: ThreadPage = { id, machineId: machine.id, threadId, title: 'New page', updates: this.composeUpdates }
-      await this.fleet.updateSettings({
-        threadPages: [...settings.threadPages, page],
-        pages: [...settings.pages, id],
-      })
+      // Read the settings again: they may have changed on the phone while the thread was launching.
+      const { threadPages, pages } = this.fleet.state.settings
+      await this.fleet.updateSettings({ threadPages: [...threadPages, page], pages: [...pages, id] })
       this.composeKind = 'thread'
       this.screen = 'list'
       return this.switchPage(id)

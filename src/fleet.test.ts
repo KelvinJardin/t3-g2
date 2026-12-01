@@ -32,3 +32,21 @@ describe('Fleet.openOnGlasses', () => {
     expect(await fleet.openOnGlasses('demo', 'd1')).toBe('no-glasses')
   })
 })
+
+describe('Fleet.updateSettings', () => {
+  it('leaves the newest settings saved when an earlier save finishes last', async () => {
+    const data = new Map<string, string>()
+    let delay = 30
+    // The first write is slow and the second fast, as with parallel bridge writes.
+    const store: Store = {
+      get: async k => data.get(k) ?? null,
+      set: (k, v) => { const ms = delay; delay = 0; return new Promise(done => setTimeout(() => { data.set(k, v); done() }, ms)) },
+      remove: async k => void data.delete(k),
+    }
+    const fleet = new Fleet(net, store, 'test')
+    await Promise.all([fleet.updateSettings({ projectId: 'a' }), fleet.updateSettings({ model: 'm' }), fleet.updateSettings({ projectId: 'b' })])
+    const saved = JSON.parse(data.get('t3g2.settings') ?? '{}')
+    expect(saved.projectId).toBe('b')
+    expect(saved.model).toBe('m')
+  })
+})

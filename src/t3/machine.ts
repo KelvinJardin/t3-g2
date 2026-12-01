@@ -61,6 +61,8 @@ export class Machine {
   link: LinkState = 'connecting'
   shell: ShellState = emptyShell()
   error: string | null = null
+  /** True once the server has sent its thread and project list at least once. */
+  loaded = false
   private stream: StreamHandle | null = null
   private fallback: ReturnType<typeof setInterval> | undefined
   private lastLive = 0
@@ -95,6 +97,7 @@ export class Machine {
         if (item.kind === 'snapshot' && item.snapshot && this.firstSnapshot) {
           this.firstSnapshot = false
           this.shell = shellFromSnapshot(item.snapshot)
+          this.loaded = true
         } else this.shell = applyShellItem(this.shell, item)
         this.error = null
         this.onChange()
@@ -126,6 +129,7 @@ export class Machine {
   async poll() {
     try {
       this.shell = shellFromSnapshot(await fetchShell(this.net, this.session))
+      this.loaded = true
       this.error = null
     } catch (error) {
       if (error instanceof AuthError) return this.onAuthLost(this.id)
