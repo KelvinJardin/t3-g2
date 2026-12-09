@@ -159,7 +159,7 @@ describe('live indicators', () => {
 })
 
 import { DEFAULT_VOICE_PROMPT } from '../config'
-import { voiceText } from '../settings'
+import { spokenText, voiceText } from '../settings'
 import { approvalView, buildRows, choiceLayers, choiceStart, DONE_KEY, loadedFor, PAGE_SIZE, questionView } from './screens'
 
 describe('answer screens', () => {
@@ -265,6 +265,9 @@ describe('density', () => {
 describe('voice instructions in the chat', () => {
   it('collapse to "(voice message)", with the reply-size note appended', () => {
     expect(chatLines([msg('user', voiceText({ voicePrompt: DEFAULT_VOICE_PROMPT, density: 'compact' }))])).toEqual(['> (voice message)'])
+  })
+  it('show a transcribed message as its words, without the reply-size note', () => {
+    expect(chatLines([msg('user', spokenText('Ship it.', { density: 'compact' }))])).toEqual(['> Ship it.'])
   })
 })
 

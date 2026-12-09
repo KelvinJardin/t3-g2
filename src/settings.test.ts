@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { OLD_VOICE_PROMPTS } from './config'
-import { DEFAULT_SETTINGS, loadSettings, normalizeSettings, saveSettings, voiceText } from './settings'
+import { DEFAULT_SETTINGS, loadSettings, normalizeSettings, saveSettings, spokenText, voiceText } from './settings'
 import type { Store } from './t3/session'
 
 const memory = (): Store => {
@@ -14,6 +14,20 @@ describe('voiceText', () => {
     const b = voiceText({ voicePrompt: 'Hi.', density: 'compact' })
     expect(a).toMatch(/^Hi\.\n\n.*6 lines of 50 characters \(roughly 300/)
     expect(b).toMatch(/8 lines of 50 characters \(roughly 400/)
+  })
+})
+
+describe('spokenText', () => {
+  it('sends the words first, then how much reply fits', () => {
+    expect(spokenText('Ship it.', { density: 'compact' })).toMatch(/^Ship it\.\n\nI read your reply on small glasses that fit about 8 lines/)
+  })
+})
+
+describe('transcribeOnServer', () => {
+  it('is on unless turned off', () => {
+    expect(normalizeSettings({}).transcribeOnServer).toBe(true)
+    expect(normalizeSettings({ transcribeOnServer: false }).transcribeOnServer).toBe(false)
+    expect(normalizeSettings({ transcribeOnServer: 'no' }).transcribeOnServer).toBe(true)
   })
 })
 

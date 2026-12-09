@@ -13,6 +13,8 @@ export interface NewThreadSettings {
   model: string
   runtimeMode: RuntimeMode
   voicePrompt: string
+  /** Turn speech into text on the T3 server and send the text. Off, or if the server can't: send the WAV. */
+  transcribeOnServer: boolean
   /** Seconds to wait before a voice message goes out, during which it can be cancelled. 0 sends at once. */
   sendDelay: number
   /** How much the glasses fit on screen. The font itself has a fixed size. */
@@ -178,6 +180,7 @@ export const DEFAULT_SETTINGS: NewThreadSettings = {
   model: '',
   runtimeMode: 'full-access',
   voicePrompt: DEFAULT_VOICE_PROMPT,
+  transcribeOnServer: true,
   sendDelay: DEFAULT_SEND_DELAY,
   density: 'comfortable',
   clock: '12h',
@@ -206,6 +209,7 @@ export function normalizeSettings(raw: unknown): NewThreadSettings {
     model: text(o.model, ''),
     runtimeMode: isRuntime(o.runtimeMode) ? o.runtimeMode : DEFAULT_SETTINGS.runtimeMode,
     voicePrompt: upgradePrompt(text(o.voicePrompt, '').trim()),
+    transcribeOnServer: typeof o.transcribeOnServer === 'boolean' ? o.transcribeOnServer : true,
     sendDelay: normalizeSendDelay(o.sendDelay),
     density: o.density === 'compact' ? 'compact' : 'comfortable',
     clock: CLOCKS.some(c => c.value === o.clock) ? (o.clock as ClockFormat) : DEFAULT_SETTINGS.clock,
@@ -261,9 +265,22 @@ export const REPLY_FIT: Record<Density, { lines: number; chars: number }> = {
   compact: { lines: 8, chars: 400 },
 }
 
-/** The text sent with a voice message: the user's instructions plus how much reply the screen can show. */
-export function voiceText(settings: Pick<NewThreadSettings, 'voicePrompt' | 'density'>): string {
-  const fit = REPLY_FIT[settings.density]
-  return `${settings.voicePrompt}\n\nI read your reply on small glasses that fit about ${fit.lines} lines of 50 characters ` +
+/** Starts the note on reply length added to everything said on the glasses. The glasses hide it again. */
+export const FIT_NOTE_START = 'I read your reply on small glasses'
+
+/** How much reply the glasses screen can show. */
+export function fitNote(density: Density): string {
+  const fit = REPLY_FIT[density]
+  return `${FIT_NOTE_START} that fit about ${fit.lines} lines of 50 characters ` +
     `(roughly ${fit.chars} characters). Keep it that short if you can: answer first, plain text, no tables or code blocks.`
+}
+
+/** The text sent with a voice message (WAV): the user's instructions plus how much reply the screen can show. */
+export function voiceText(settings: Pick<NewThreadSettings, 'voicePrompt' | 'density'>): string {
+  return `${settings.voicePrompt}\n\n${fitNote(settings.density)}`
+}
+
+/** A message spoken on the glasses and transcribed on the server: the words, plus the reply-length note. */
+export function spokenText(words: string, settings: Pick<NewThreadSettings, 'density'>): string {
+  return `${words}\n\n${fitNote(settings.density)}`
 }

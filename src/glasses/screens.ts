@@ -1,5 +1,5 @@
 import { charWidth, fitWidth, LINE_PX, SAFETY_PX, textWidth, wrapWidth } from './font'
-import type { ListField } from '../settings'
+import { FIT_NOTE_START, type ListField } from '../settings'
 import type { Glance } from '../t3/machine'
 import { isBusy } from '../t3/pinned'
 import type { PinnedThread, ThreadMessage, ThreadStatus } from '../t3/types'
@@ -271,7 +271,9 @@ const VOICE_PREFIX = 'Voice message from my Even G2 glasses'
 
 export function displayText(message: Pick<ThreadMessage, 'role' | 'text'>): string {
   if (message.role === 'user' && message.text.startsWith(VOICE_PREFIX)) return '(voice message)'
-  return plainText(message.text).trim()
+  // A transcribed voice message: show the words, not the reply-length note sent after them.
+  const note = message.role === 'user' ? message.text.indexOf(`\n\n${FIT_NOTE_START}`) : -1
+  return plainText(note >= 0 ? message.text.slice(0, note) : message.text).trim()
 }
 
 /**
