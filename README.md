@@ -71,6 +71,31 @@ The app's page in the Even Realities app holds everything the glasses don't, in 
 
 Voice messages are transcribed by the T3 server itself, with the speech model you install in T3 under **Settings → Voice** (the same one T3's dictation button uses, for example Parakeet). The words are sent as your message, so the agent does no transcription and no Even AI is involved. While the send countdown runs, the bottom line shows what was heard, so you can cancel a bad transcript. If the server has no speech model (or **Transcribe on my T3 machine** is off on the phone), the WAV is attached instead and the agent transcribes it, for example with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a model in `~/.cache/whisper-models`; the instructions sent with a recording can be edited on the phone. A note on how many lines of reply fit the screen (fewer when comfortable, more when compact) is added to every voice message.
 
+## Dashboard widget (optional)
+
+A T3 Code widget for the glasses Dashboard. The card shows how many threads need you and how many are running, the most urgent thread (the newest one waiting on you, else the newest one running, else your top pinned one) with what it is waiting on, today's spend and how much of each provider's limit is left. Expanded, it lists the waiting, running and pinned threads.
+
+The Even app fetches widget data itself, every minute while it runs, and cannot send a T3 token. So the widget reads from a small bridge you run next to T3 (`src/bridge/server.ts`), which holds a read-only token. The glasses app works the same without it.
+
+1. Make a token for the bridge (`diagnostics:read` adds today's spend):
+
+   ```sh
+   t3 auth session issue --scope orchestration:read --scope diagnostics:read --ttl 365d --label "G2 widget bridge" --token-only
+   ```
+
+2. Build and run the bridge with a random `WIDGET_KEY` of 16 characters or more:
+
+   ```sh
+   npm run bridge:build
+   WIDGET_KEY=... T3_ORIGIN=http://127.0.0.1:3773 T3_TOKEN=... npm run bridge   # listens on 127.0.0.1:8790
+   ```
+
+   For several machines, set `T3_MACHINES='[{"label":"mac","origin":"https://…","token":"…"}]'` instead.
+
+3. Give it an HTTPS address the phone can reach, for example `tailscale serve --bg --https=8444 http://127.0.0.1:8790`.
+4. Set `VITE_WIDGET_ENDPOINT=https://<host>.ts.net:8444/widget` in `.env.personal.local`. Then `npm run dev` serves the widget for **Widget preview** in the Even app's Developer hub, and `npm run pack:personal` packs it (widgets need evenhub CLI 0.3.1 or later and Even Realities app 2.5.0 or later).
+5. On the phone, paste the same key under **Display → Dashboard widget**, then add the widget to the Dashboard.
+
 ## Develop
 
 ```sh
