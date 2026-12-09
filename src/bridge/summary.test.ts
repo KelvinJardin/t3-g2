@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { emptyInsights, type Insights } from '../t3/insights'
 import type { LimitAccount } from '../t3/limits'
-import { tokenScopes } from './server'
+import { machineConfigs, tokenScopes } from './server'
 import { urgentThread, widgetData, type SummaryThread } from './summary'
 import { DEFAULT_DATA, LAYOUT, WIDGET_FIELDS, widgetManifest } from './widget'
 
@@ -103,5 +103,26 @@ describe('tokenScopes', () => {
     const payload = Buffer.from(JSON.stringify({ scopes: ['orchestration:read', 'diagnostics:read'] })).toString('base64url')
     expect(tokenScopes(`${payload}.sig`)).toBe('orchestration:read diagnostics:read')
     expect(tokenScopes('junk')).toBe('orchestration:read')
+  })
+})
+
+describe('machineConfigs', () => {
+  it('reads one machine from T3_ORIGIN and T3_TOKEN', () => {
+    expect(machineConfigs({ T3_ORIGIN: 'http://127.0.0.1:3773', T3_TOKEN: 't' })).toEqual([{ label: 'T3', origin: 'http://127.0.0.1:3773', token: 't' }])
+    expect(machineConfigs({})).toEqual([])
+  })
+
+  it('reads a list from T3_MACHINES and labels unnamed ones by host', () => {
+    const list = [{ origin: 'https://desk.example.ts.net', token: 'a' }, { label: 'mac', origin: 'http://10.0.0.2:3773', token: 'b' }]
+    expect(machineConfigs({ T3_MACHINES: JSON.stringify(list) }).map(m => m.label)).toEqual(['desk.example.ts.net', 'mac'])
+  })
+
+  it('says which setting is wrong', () => {
+    expect(() => machineConfigs({ T3_MACHINES: '{' })).toThrow('not valid JSON')
+    expect(() => machineConfigs({ T3_MACHINES: '{}' })).toThrow('JSON list')
+    expect(() => machineConfigs({ T3_ORIGIN: 'http://x' })).toThrow('token is missing')
+    expect(() => machineConfigs({ T3_ORIGIN: 'x:3773', T3_TOKEN: 't' })).toThrow('origin must start')
+    const twice = [{ label: 'a', origin: 'http://x', token: 't' }, { label: 'a', origin: 'http://y', token: 't' }]
+    expect(() => machineConfigs({ T3_MACHINES: JSON.stringify(twice) })).toThrow('labelled "a"')
   })
 })

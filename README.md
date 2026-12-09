@@ -73,28 +73,95 @@ Voice messages are transcribed by the agent on the machine running the thread, s
 
 ## Dashboard widget (optional)
 
-A T3 Code widget for the glasses Dashboard. The card shows how many threads need you and how many are running, the most urgent thread (the newest one waiting on you, else the newest one running, else your top pinned one) with what it is waiting on, today's spend and how much of each provider's limit is left. Expanded, it lists the waiting, running and pinned threads.
+A T3 Code widget for the glasses Dashboard.
 
-The Even app fetches widget data itself, every minute while it runs, and cannot send a T3 token. So the widget reads from a small bridge you run next to T3 (`src/bridge/server.ts`), which holds a read-only token. The glasses app works the same without it.
+- **Card:** how many threads need you and how many are running, the most urgent thread (the newest one waiting on you, else the newest one running, else your top pinned one) with what it waits on, today's spend, and how much of each provider's limit is left.
+- **Expanded:** the waiting, running and pinned threads, one per line, then the limits.
 
-1. Make a token for the bridge (`diagnostics:read` adds today's spend):
+The Even Realities app fetches widget data itself, about once a minute while it runs, and it cannot send a T3 token. So the widget reads from a small **bridge** that you run next to T3 (`src/bridge/server.ts`). The bridge holds a read-only T3 token, reads your machines every 30 seconds, and answers the widget's request when it carries your widget key. The glasses app works the same without it.
 
-   ```sh
-   t3 auth session issue --scope orchestration:read --scope diagnostics:read --ttl 365d --label "G2 widget bridge" --token-only
-   ```
+You need: Node 22 or later on the machine that runs the bridge, an HTTPS address for the bridge that your phone can reach (Tailscale is the easy route), Even Realities app 2.5.0 or later, and evenhub CLI 0.3.1 or later to pack.
 
-2. Build and run the bridge with a random `WIDGET_KEY` of 16 characters or more:
+### 1. Build the bridge
 
-   ```sh
-   npm run bridge:build
-   WIDGET_KEY=... T3_ORIGIN=http://127.0.0.1:3773 T3_TOKEN=... npm run bridge   # listens on 127.0.0.1:8790
-   ```
+```sh
+git clone <this repo> t3-g2 && cd t3-g2
+npm install
+npm run bridge:build          # writes build/bridge/server.js (one file, no node_modules needed to run it)
+```
 
-   For several machines, set `T3_MACHINES='[{"label":"mac","origin":"https://…","token":"…"}]'` instead.
+### 2. Configure it
 
-3. Give it an HTTPS address the phone can reach, for example `tailscale serve --bg --https=8444 http://127.0.0.1:8790`.
-4. Set `VITE_WIDGET_ENDPOINT=https://<host>.ts.net:8444/widget` in `.env.personal.local`. Then `npm run dev` serves the widget for **Widget preview** in the Even app's Developer hub, and `npm run pack:personal` packs it (widgets need evenhub CLI 0.3.1 or later and Even Realities app 2.5.0 or later).
-5. On the phone, paste the same key under **Display → Dashboard widget**, then add the widget to the Dashboard.
+```sh
+mkdir -p ~/.config
+cp tools/bridge/bridge.env.example ~/.config/t3-g2-bridge.env
+chmod 600 ~/.config/t3-g2-bridge.env
+```
+
+Fill in `~/.config/t3-g2-bridge.env`:
+
+- `WIDGET_KEY`: a random secret of 16 characters or more, for example from `openssl rand -hex 24`.
+- `T3_TOKEN`: a read-only token, made on the T3 machine:
+  ```sh
+  t3 auth session issue --scope orchestration:read --scope diagnostics:read --ttl 365d --label "G2 widget bridge" --token-only
+  ```
+  `diagnostics:read` adds today's spend; leave it out and the spend line is left out. The token cannot send messages or change anything.
+- `T3_ORIGIN`: where T3 listens, as seen from the bridge (`http://127.0.0.1:3773` when they share a machine).
+- For several machines, set `T3_MACHINES` to a JSON list instead (see the example file); their threads are merged.
+
+### 3. Run it
+
+To try it in the foreground:
+
+```sh
+set -a; . ~/.config/t3-g2-bridge.env; set +a; npm run bridge
+curl "http://127.0.0.1:8790/widget?key=$WIDGET_KEY"     # the widget's text, as JSON
+```
+
+To keep it running on Linux, install the systemd user service (the steps are at the top of `tools/bridge/t3-g2-bridge.service`):
+
+```sh
+mkdir -p ~/.local/share/t3-g2-bridge ~/.config/systemd/user
+cp build/bridge/server.js ~/.local/share/t3-g2-bridge/
+cp tools/bridge/t3-g2-bridge.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now t3-g2-bridge
+loginctl enable-linger "$USER"     # keep it running while you are logged out
+```
+
+After you pull a new version, run `npm run bridge:build`, copy `server.js` again, then `systemctl --user restart t3-g2-bridge`. On macOS, use a launchd agent or any process manager that loads the same settings.
+
+### 4. Give it an HTTPS address
+
+The bridge listens on `127.0.0.1:8790` only. Put HTTPS in front of it, for example with Tailscale:
+
+```sh
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:8790
+curl https://<machine>.<tailnet>.ts.net:8444/health      # {"ok":true}
+```
+
+Any HTTPS reverse proxy works the same. Keep it private to your tailnet or VPN where you can: the key protects the data, but the bridge has no rate limit.
+
+### 5. Build the app with the widget
+
+The widget's address is fixed when the app is built, so each person builds their own copy. Add your bridge to `.env.personal.local` (git-ignored), next to `VITE_T3_CANDIDATES`:
+
+```sh
+VITE_WIDGET_ENDPOINT=https://<machine>.<tailnet>.ts.net:8444/widget
+```
+
+Then either:
+
+- **Preview:** run `npm run dev`. In the Even app, open **Developer hub → Widget preview** and scan a QR code of `http://<your computer's LAN or Tailscale IP>:5173`.
+- **Install:** run `npm run pack:personal`. It builds and packs `t3-g2.ehpk`, and it adds the bridge's origin to the network whitelist.
+
+Without `VITE_WIDGET_ENDPOINT`, builds have no widget, as before.
+
+### 6. Turn it on
+
+1. On the phone, open the app's **Display** tab and paste the same `WIDGET_KEY` under **Dashboard widget**.
+2. Add the T3 Code widget to the glasses Dashboard in the Even app. Turn on **Expand widget** for the larger view.
+
+Until the key is set, the widget says "Set the widget key on the phone". If it shows "T3 offline", the bridge cannot reach T3: run `curl "https://…:8444/health?key=$WIDGET_KEY"` to see each machine, and `journalctl --user -u t3-g2-bridge` for errors.
 
 ## Develop
 
