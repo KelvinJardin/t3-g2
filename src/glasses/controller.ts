@@ -9,7 +9,7 @@ import { Recorder } from '../audio/recorder'
 import { AUDIO_PROBLEM_TEXT, audioProblem, durationMs, peak, pcm16ToWav } from '../audio/wav'
 import type { Fleet, FleetState } from '../fleet'
 import { currentStep, emptyLive, type PendingRequest, type ThreadLive } from '../t3/activity'
-import { isThreadPage, pagePrompt, PAGES, spokenText, threadPageId, voiceText, type Page, type PageUpdates, type ThreadPage } from '../settings'
+import { fitNote, isThreadPage, pagePrompt, PAGES, spokenText, threadPageId, voiceText, type Page, type PageUpdates, type ThreadPage } from '../settings'
 import { isMissing, RESET_TEXT, type Insights } from '../t3/insights'
 import { families, limitWarnings, visibleLimits, type LimitAccount } from '../t3/limits'
 import { VOICE_ANSWER } from '../t3/send'
@@ -959,7 +959,7 @@ export class GlassesController {
   /** Chat lines, naming the sending thread for agent-to-agent messages. */
   private chat() {
     const machine = this.current && this.machineOf(this.current)
-    return chatLines(this.live.messages, undefined, undefined, id => machine?.shell.threads.get(id)?.title, this.fleet.state.settings.density !== 'compact')
+    return chatLines(this.live.messages, undefined, undefined, id => machine?.shell.threads.get(id)?.title, this.fleet.state.settings.density !== 'compact', fitNote(this.fleet.state.settings))
   }
 
   /** The time of day at the right end of the header row, or nothing (and no reserved width) when hidden. */

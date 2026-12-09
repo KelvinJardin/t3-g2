@@ -55,6 +55,15 @@ export function VoiceTab({ fleet, state }: { fleet: Fleet; state: FleetState }) 
     return () => clearTimeout(timer)
   }, [voice])
 
+  const [note, setNote] = useState(s.voiceNote)
+  useEffect(() => setNote(s.voiceNote), [s.voiceNote])
+  useEffect(() => {
+    if (note === s.voiceNote) return
+    const timer = setTimeout(() => void fleet.updateSettings({ voiceNote: note }), 500)
+    return () => clearTimeout(timer)
+  }, [note])
+  const fit = REPLY_FIT[s.density]
+
   const [config, setConfig] = useState<ServerConfig | null>(null)
   const [configError, setConfigError] = useState('')
   useEffect(() => {
@@ -96,9 +105,19 @@ export function VoiceTab({ fleet, state }: { fleet: Fleet; state: FleetState }) 
       <QuickReplies fleet={fleet} saved={s.quickReplies} />
 
       <Section
+        label="Added to voice messages"
+        action={note !== DEFAULT_SETTINGS.voiceNote && <Button size="sm" variant="ghost" onClick={() => setNote(DEFAULT_SETTINGS.voiceNote)}>Reset to default</Button>}
+        note={`Sent after what you say, so the agent knows how you read its reply. {lines} and {chars} become how much fits your glasses (now ${fit.lines} lines, ${fit.chars} characters, from the Display tab's density). The glasses hide it again. Leave it empty to send only your words.`}
+      >
+        <div className="bg-surface p-3">
+          <Textarea value={note} onChange={e => setNote(e.target.value)} rows={4} spellCheck={false} aria-label="Text added to voice messages" />
+        </div>
+      </Section>
+
+      <Section
         label="Sent with a voice recording"
         action={voice !== DEFAULT_SETTINGS.voicePrompt && <Button size="sm" variant="ghost" onClick={() => setVoice(DEFAULT_SETTINGS.voicePrompt)}>Reset to default</Button>}
-        note={`Only used when the recording itself is sent (transcription is off or failed). A note on how much reply fits your glasses (about ${REPLY_FIT[s.density].lines} lines, from the Display tab's density) is added after this, and after transcribed messages too.`}
+        note="The fall-back: only used when the recording itself is sent (Transcribe on my T3 machine is off, or the server can't transcribe). The text above is added after it."
       >
         <div className="bg-surface p-3">
           <Textarea value={voice} onChange={e => setVoice(e.target.value)} rows={4} spellCheck={false} aria-label="Instructions sent with voice messages" />
