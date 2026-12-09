@@ -5,8 +5,8 @@
  *
  * Environment:
  *   WIDGET_KEY    secret the widget sends as ?key= (set the same value on the phone)
- *   T3_MACHINES   JSON list: [{"label":"home","origin":"http://127.0.0.1:3773","token":"..."}]
- *                 or, for one machine, T3_ORIGIN, T3_TOKEN and T3_LABEL
+ *   T3_MACHINES   JSON list: [{"label":"desk","origin":"http://127.0.0.1:3773","token":"..."}]
+ *                 or, for one machine, T3_ORIGIN, T3_TOKEN and T3_LABEL (default "T3")
  *   PORT, HOST    where to listen (default 127.0.0.1:8790)
  *
  * Tokens: `t3 auth session issue --scope orchestration:read --scope diagnostics:read --ttl 365d --token-only`
@@ -32,10 +32,30 @@ const INSIGHTS_EVERY_MS = 5 * 60_000
 
 const net: Net = { fetch: globalThis.fetch.bind(globalThis), WebSocket: globalThis.WebSocket, inEven: false }
 
-function machineConfigs(): MachineConfig[] {
-  if (process.env.T3_MACHINES) return JSON.parse(process.env.T3_MACHINES) as MachineConfig[]
-  const { T3_ORIGIN: origin, T3_TOKEN: token, T3_LABEL: label = 'home' } = process.env
-  return origin && token ? [{ label, origin, token }] : []
+/** Reads the machines from the environment, with errors that say which setting is wrong. */
+export function machineConfigs(env: NodeJS.ProcessEnv = process.env): MachineConfig[] {
+  let list: unknown
+  if (env.T3_MACHINES) {
+    try {
+      list = JSON.parse(env.T3_MACHINES)
+    } catch {
+      throw new Error('T3_MACHINES is not valid JSON.')
+    }
+    if (!Array.isArray(list)) throw new Error('T3_MACHINES must be a JSON list of {label, origin, token}.')
+  } else {
+    const { T3_ORIGIN: origin, T3_TOKEN: token, T3_LABEL: label = 'T3' } = env
+    list = origin || token ? [{ label, origin, token }] : []
+  }
+  const configs = (list as Partial<MachineConfig>[]).map((m, i) => {
+    const name = m?.label || `machine ${i + 1}`
+    if (typeof m?.origin !== 'string' || !/^https?:\/\//.test(m.origin)) throw new Error(`${name}: origin must start with http:// or https://.`)
+    if (typeof m.token !== 'string' || !m.token) throw new Error(`${name}: token is missing.`)
+    return { label: String(m.label || new URL(m.origin).host), origin: m.origin, token: m.token }
+  })
+  const labels = configs.map(c => c.label)
+  const twice = labels.find((l, i) => labels.indexOf(l) !== i)
+  if (twice) throw new Error(`Two machines are labelled "${twice}"; give each a different label.`)
+  return configs
 }
 
 /** The scopes a T3 session token was issued with (its payload is base64url JSON). */
@@ -132,9 +152,18 @@ function main() {
       now: Date.now(),
     })
   }
+  let refreshing = false
   const refresh = async () => {
-    await Promise.all(machines.map(m => m.refresh()))
-    build()
+    if (refreshing) return // a slow machine must not pile up overlapping reads
+    refreshing = true
+    try {
+      await Promise.all(machines.map(m => m.refresh()))
+      build()
+    } catch (error) {
+      console.error(`refresh: ${error instanceof Error ? error.message : error}`)
+    } finally {
+      refreshing = false
+    }
   }
   void refresh()
   setInterval(() => void refresh(), SHELL_EVERY_MS)
@@ -147,10 +176,17 @@ function main() {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(body))
     }
-    if (url.pathname === '/health') return send(200, { ok: true, machines: machines.map(m => ({ label: m.config.label, online: m.online })) })
+    if (req.method !== 'GET') return send(405, { error: 'method not allowed' })
+    const authorized = keyMatches(url.searchParams.get('key') ?? '', key)
+    // Without the key, /health says only that the bridge is up; machine names stay private.
+    if (url.pathname === '/health') return send(200, authorized ? { ok: true, machines: machines.map(m => ({ label: m.config.label, online: m.online })) } : { ok: true })
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
-    if (!keyMatches(url.searchParams.get('key') ?? '', key)) return send(401, { error: 'bad key' })
-    build() // timers ("running 3:12") move on between refreshes
+    if (!authorized) return send(401, { error: 'bad key' })
+    try {
+      build() // timers ("running 3:12") move on between refreshes
+    } catch (error) {
+      console.error(`build: ${error instanceof Error ? error.message : error}`)
+    }
     send(200, data)
   }).listen(port, host, () => console.log(`T3 G2 widget bridge on http://${host}:${port}`))
 }
