@@ -21,6 +21,7 @@ import { newestReply, type Machine, type OpenThread } from '../t3/machine'
 import { isBusy } from '../t3/pinned'
 import type { PinnedThread, ThreadMessage } from '../t3/types'
 import { clipWidth, fitWidth, SAFETY_PX, textWidth, wrapWidth } from './font'
+import { approvalFromWords, projectFromWords } from './voiceIntent'
 import {
   age, alignRight, BAR_W, chatsHeader, MARK, plainText, chatBar, chatLines, clock, FULL_W, LIST_ROWS, listLayers,
   listHeader, listStart, levelGlyph, markFor, rowsH, rowY, scrollbar, spinner, TEXT_W, THREAD_BODY_ROWS,
@@ -57,6 +58,8 @@ const MENU_PAGE_REFRESH = 11
 const MENU_QUICK = 40
 /** How long an alert stays in the header. */
 const ALERT_MS = 8_000
+/** Away from the app this long, then coming back counts as opening it (see jumpToAsk). */
+const AWAY_FOR_JUMP_MS = 30_000
 /** Extra room in the thread title row for the count of other threads waiting on you. */
 const WAITING_W = 110
 /** Menu ids for switching page: MENU_PAGE + the page's index in PAGES. */
@@ -153,6 +156,12 @@ export class GlassesController {
   private layout = ''
   private sent = new Map<Slot, string>()
   private bright = new Map<Slot, number>()
+  /** Go to a thread that waits on you once the threads are known (the app just opened or came back). */
+  private jumpPending = true
+  /** Open the first question or approval of the thread being opened, once it loads. */
+  private autoAnswer = false
+  /** When something else took the glasses screen, to tell coming back from a quick menu. */
+  private awayAt = 0
   private pinnedList: PinnedThread[] = []
   private otherList: PinnedThread[] = []
   private current: PinnedThread | null = null
@@ -267,6 +276,7 @@ export class GlassesController {
     this.otherList = state.others
     this.markFirstSeen()
     this.checkAlerts(state)
+    if (this.jumpToAsk(state)) return
     if (this.screen === 'thread' && this.current) {
       const fresh = this.machineOf(this.current)?.thread(this.current.id)
       if (fresh) this.current = fresh
@@ -943,12 +953,17 @@ export class GlassesController {
     if (!machine) return
     this.current = thread
     this.screen = 'thread'
+    this.autoAnswer = false
     this.live = emptyLive()
     this.scroll = initialScroll()
     this.notice = ''
     this.markSeen(thread)
     this.openThread = machine.openThread(thread.id, live => {
       this.live = live
+      if (this.autoAnswer && this.screen === 'thread' && live.sequence) {
+        this.autoAnswer = false
+        if (live.requests[0]) { void this.openAnswer(live.requests[0]); return }
+      }
       if (this.screen === 'answer' && this.answer && !this.sending && !live.requests.some(r => r.requestId === this.answer!.request.requestId)) {
         void this.closeAnswer('Answered somewhere else.')
         return
@@ -1083,7 +1098,7 @@ export class GlassesController {
     if (!a || !view) return { text: 'swipe: next · tap: choose · 2x: back', brightness: DIM }
     // Where you are among the options, so it is clear there are more to swipe to.
     const where = view.rows.length > 1 ? `${Math.min(a.cursor + 1, view.rows.length)}/${view.rows.length}  ` : ''
-    if (a.request.kind === 'approval') return { text: `${where}swipe: next · tap: choose · 2x: back`, brightness: DIM }
+    if (a.request.kind === 'approval') return { text: `${where}swipe: next · tap: choose · hold: say approve or deny`, brightness: DIM }
     const q = a.request.questions[a.q]
     return { text: `${where}swipe: next · tap: ${q.multiSelect ? 'tick · Done to go on' : 'choose'} · hold: say it`, brightness: DIM }
   }
@@ -1321,7 +1336,7 @@ export class GlassesController {
     } else {
       const { machineId, threadId } = alert.action.thread
       const thread = this.fleet.machine(machineId)?.thread(threadId)
-      if (thread) void this.open(thread)
+      if (thread) { void this.open(thread); this.autoAnswer = true } // a question opens ready to answer
     }
     return true
   }
@@ -1332,6 +1347,22 @@ export class GlassesController {
     if (alert?.action) return [[MENU_OPEN_ALERT, alert.action === 'usage' ? 'Open Usage' : `Open: ${alert.text.replace(/^\S+\s/, '')}`]]
     const next = this.waitingThreads()[0]
     return next ? [[MENU_OPEN_WAITING, `Open: ${next.title}`]] : []
+  }
+
+  /**
+   * Right after the app opens (or comes back after a while), go to the oldest thread that waits on
+   * you, and open its question, so a pop-up can be answered straight away. Once per opening.
+   */
+  private jumpToAsk(state: FleetState): boolean {
+    if (!this.jumpPending || state.phase !== 'ready') return false
+    if (!state.threads.length && !state.others.length) return false // not loaded yet
+    this.jumpPending = false
+    if (!state.settings.alerts.openOnAsk || this.screen !== 'list' || this.recorder.busy || this.hold) return false
+    const next = this.waitingThreads()[0]
+    if (!next) return false
+    void this.open(next)
+    this.autoAnswer = true
+    return true
   }
 
   /** Threads (pinned first, then other chats) that wait on you, apart from the one open now. */
@@ -1570,7 +1601,7 @@ export class GlassesController {
 
   private async startRecording() {
     if (this.hold) return
-    if (this.screen === 'answer' && this.answer?.request.kind !== 'question') return
+    if (this.screen === 'answer' && !this.answer) return
     const onPage = this.screen === 'list' && this.page !== null && isThreadPage(this.page)
     if ((this.screen !== 'thread' && this.screen !== 'compose' && this.screen !== 'answer' && !onPage) || this.sending) return
     if (this.recorder.busy && !this.recorder.paused) return
@@ -1647,6 +1678,19 @@ export class GlassesController {
       delete a.chosen[q.id]
       return this.nextQuestion()
     }
+    // A spoken approval: "approve", "deny", "allow for this session".
+    if (this.screen === 'answer' && this.answer?.request.kind === 'approval') {
+      const a = this.answer
+      const options = this.answer.request.options
+      if (said === undefined && !(await this.waitForWords(words))) return this.showNotice('Cancelled.', 2000)
+      const text = await words
+      if (this.answer !== a) return
+      if (text === null) return this.showNotice('Saying approve or deny needs speech to text on your T3 server.', 5000)
+      if (text === '') return nothingHeard()
+      const decision = approvalFromWords(text, options)
+      if (!decision) return this.showNotice(clipWidth(`Heard “${text}”. Say approve or deny.`, FULL_W), 5000)
+      return this.submitAnswer({ decision })
+    }
     // A grace period to change your mind (set on the phone; 0 sends at once). A swipe sends now; the
     // glasses menu (tap, then long press) cancels.
     const delay = this.fleet.state.settings.sendDelay
@@ -1710,6 +1754,12 @@ export class GlassesController {
     const machine = this.fleet.defaultMachine
     if (!machine) throw new Error('No T3 machine paired.')
     const settings = { ...this.fleet.state.settings, projectId: this.composeProjectId(machine) }
+    // "In g2 apps, add dark mode": the project comes from the words, for this thread only.
+    const named = 'text' in voice && this.composeKind === 'thread' ? projectFromWords(voice.text, machine.projects()) : null
+    if (named) {
+      settings.projectId = named.project.id
+      voice = { text: named.rest }
+    }
     const stamp = new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     const forPage = this.composeKind === 'page'
     const title = forPage ? `Glasses page ${stamp}` : `Glasses ${stamp}`
@@ -1735,6 +1785,7 @@ export class GlassesController {
       machineId: machine.id, machineLabel: machine.record.label, id: threadId, title, project,
       status: 'starting', needsInput: false, updatedAt: new Date().toISOString(), runStartedAt: new Date().toISOString(),
     })
+    if (named) await this.showNotice(clipWidth(`● new thread in ${named.project.title}`, FULL_W), 3000)
   }
 
   /** Keeps what was said; the user can continue, send, or discard. */
@@ -1814,7 +1865,7 @@ export class GlassesController {
         void this.toggleAutoRead()
       } else if (item === MENU_OPEN_WAITING) {
         const next = this.waitingThreads()[0]
-        if (next) void this.open(next)
+        if (next) { void this.open(next); this.autoAnswer = true }
       } else if (item === MENU_OPEN_ALERT) {
         this.followAlert()
       } else if (item === MENU_ALLOW || item === MENU_DENY) {
@@ -1844,10 +1895,17 @@ export class GlassesController {
     }
     // Something else took the screen (a notification, the Even menu): pause, don't lose the recording.
     if (any(T.FOREGROUND_EXIT_EVENT)) {
+      this.awayAt = Date.now()
       void this.pauseRecording()
       return
     }
-    if (any(T.FOREGROUND_ENTER_EVENT)) { void this.fleet.machine(this.current?.machineId ?? this.fleet.defaultMachine?.id)?.poll(); return }
+    if (any(T.FOREGROUND_ENTER_EVENT)) {
+      // Back after a while (not just a menu or a notification): look again for a question waiting.
+      if (this.awayAt && Date.now() - this.awayAt > AWAY_FOR_JUMP_MS) this.jumpPending = true
+      this.awayAt = 0
+      void this.fleet.machine(this.current?.machineId ?? this.fleet.defaultMachine?.id)?.poll()
+      return
+    }
 
     if (any(T.DOUBLE_CLICK_EVENT)) {
       // Double taps while talking are usually dismissing notifications. Pause on the first; while

@@ -104,6 +104,8 @@ export interface AlertSettings {
   failed: boolean
   /** A page made by a thread was rewritten. */
   pageUpdated: boolean
+  /** When the app opens (or comes back), go straight to a question that waits on you. */
+  openOnAsk: boolean
   /** Warn when a usage limit passes this percent. 0 is off. */
   limitPercent: number
 }
@@ -150,7 +152,7 @@ export function normalizeNotify(raw: unknown): NotifySettings {
 
 export const LIMIT_THRESHOLDS = [0, 70, 80, 90, 95]
 export const BUDGETS = [0, 10, 25, 50, 100, 250, 500]
-export const DEFAULT_ALERTS: AlertSettings = { needsYou: true, finished: true, failed: true, pageUpdated: false, limitPercent: 90 }
+export const DEFAULT_ALERTS: AlertSettings = { needsYou: true, finished: true, failed: true, pageUpdated: false, openOnAsk: true, limitPercent: 90 }
 export const DEFAULT_QUICK_REPLIES = ['Continue', 'Ship it', 'Explain briefly', 'Stop and summarize']
 /** The glasses menu allows 10 items and 32 bytes per label. */
 export const MAX_QUICK_REPLIES = 5
@@ -172,7 +174,7 @@ function normalizeAlerts(raw: unknown): AlertSettings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const flag = (key: keyof Omit<AlertSettings, 'limitPercent'>) => (typeof o[key] === 'boolean' ? (o[key] as boolean) : DEFAULT_ALERTS[key])
   return {
-    needsYou: flag('needsYou'), finished: flag('finished'), failed: flag('failed'), pageUpdated: flag('pageUpdated'),
+    needsYou: flag('needsYou'), finished: flag('finished'), failed: flag('failed'), pageUpdated: flag('pageUpdated'), openOnAsk: flag('openOnAsk'),
     limitPercent: LIMIT_THRESHOLDS.includes(o.limitPercent as number) ? (o.limitPercent as number) : DEFAULT_ALERTS.limitPercent,
   }
 }
