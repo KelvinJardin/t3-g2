@@ -36,6 +36,8 @@ export class Notifier {
 
   get boundCount() { return this.recipients.length }
 
+  knows(recipient: string) { return Boolean(recipient) && this.recipients.includes(recipient) }
+
   /** A widget data request with the right key: notifications may go to this phone. */
   bind(recipient: string) {
     if (!recipient || this.recipients.includes(recipient)) return

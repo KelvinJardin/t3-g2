@@ -197,7 +197,14 @@ function main() {
     // Glasses notifications: the Even app polls with its recipient id, which a keyed widget request vouched for.
     if (url.pathname === '/notify') {
       if (req.method !== 'POST') return send(405, { error: 'method not allowed' })
-      void readBody(req).then(body => send(200, { notification: notifier.poll(recipientOf(req), body.receivedIds) }))
+      void readBody(req).then(body => {
+        const recipient = recipientOf(req)
+        const notification = notifier.poll(recipient, body.receivedIds)
+        const accepted = Array.isArray(body.receivedIds) ? body.receivedIds.length : 0
+        console.log(`notify poll: phone ${recipient ? recipient.slice(0, 6) : 'none'}${notifier.knows(recipient) ? '' : ' (not linked)'}, accepted ${accepted}, sent ${notification?.id ?? 'nothing'}`)
+        // The Even app wants `available: true` on a notice; null means nothing to show.
+        send(200, { notification: notification ? { available: true, ...notification } : null })
+      })
       return
     }
     if (req.method !== 'GET') return send(405, { error: 'method not allowed' })
@@ -212,6 +219,7 @@ function main() {
     }
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
     if (!authorized) return send(401, { error: 'bad key' })
+    if (recipientOf(req) && !notifier.knows(recipientOf(req))) console.log(`notify: linked phone ${recipientOf(req).slice(0, 6)}`)
     notifier.bind(recipientOf(req))
     try {
       build() // timers ("running 3:12") move on between refreshes
