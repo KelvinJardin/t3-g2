@@ -70,6 +70,14 @@ function view(boxes: Box[], width: number) {
 
 export const LAYOUT = { card: view(CARD, CARD_W), expanded: view(EXPANDED, EXPANDED_W) }
 
+/** The bridge's notify URL, next to its widget URL: https://host:8444/widget → https://host:8444/notify. */
+export function notifyEndpoint(widgetEndpoint: string): string {
+  const url = new URL(widgetEndpoint)
+  url.pathname = url.pathname.replace(/[^/]*$/, 'notify')
+  url.search = ''
+  return url.toString()
+}
+
 export function widgetManifest(endpoint: string) {
   return {
     layout: 'layout.json',
@@ -82,6 +90,8 @@ export function widgetManifest(endpoint: string) {
       request: { method: 'GET', query: { key: { from: 'config.key' } } },
       responseMap: Object.fromEntries(WIDGET_FIELDS.map(f => [f, `$.${f}`])),
     },
+    // Glasses pop-ups when a thread needs you, polled by the Even app even when this app is closed.
+    notify: { interval: 60, endpoint: notifyEndpoint(endpoint) },
     defaultData: { config: { key: '' }, response: DEFAULT_DATA },
     bindings: Object.fromEntries(WIDGET_FIELDS.map(f => [f, { from: `data.${f}` }])),
   }

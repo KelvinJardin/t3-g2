@@ -8,12 +8,16 @@
  *   T3_MACHINES   JSON list: [{"label":"desk","origin":"http://127.0.0.1:3773","token":"..."}]
  *                 or, for one machine, T3_ORIGIN, T3_TOKEN and T3_LABEL (default "T3")
  *   PORT, HOST    where to listen (default 127.0.0.1:8790)
+ *   NOTIFY_STATE  file for the phones allowed glasses notifications
+ *                 (default ~/.local/state/t3-g2-bridge/notify.json)
  *
  * Tokens: `t3 auth session issue --scope orchestration:read --scope diagnostics:read --ttl 365d --token-only`
  * (diagnostics:read adds today's spend; without it the spend line is left out).
  */
 import { timingSafeEqual } from 'node:crypto'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage } from 'node:http'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import type { PageMachine } from '../glasses/pages'
 import { requestSummary } from '../glasses/pages'
 import type { Net } from '../net'
@@ -22,6 +26,7 @@ import { fetchShell, fetchThread } from '../t3/http'
 import { DIAGNOSTICS_SCOPE, emptyInsights, hasScope, readLimits, readUsage, type Insights } from '../t3/insights'
 import { isOtherThread, pinnedThreads, toPinned } from '../t3/pinned'
 import type { Session } from '../t3/session'
+import { Notifier } from './notify'
 import { needsYou, widgetData, type SummaryThread } from './summary'
 import type { WidgetData } from './widget'
 
@@ -136,21 +141,34 @@ function keyMatches(given: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+const RECIPIENT = 'x-evenhub-recipient-id'
+const recipientOf = (req: IncomingMessage) => String(req.headers[RECIPIENT] ?? '').trim()
+
+/** The small JSON body of a notify POST ({"receivedIds": [...]}); anything else reads as empty. */
+function readBody(req: IncomingMessage): Promise<{ receivedIds?: unknown }> {
+  return new Promise(resolve => {
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', chunk => { body += chunk; if (body.length > 64_000) req.destroy() })
+    req.on('end', () => { try { resolve(JSON.parse(body) ?? {}) } catch { resolve({}) } })
+    req.on('error', () => resolve({}))
+  })
+}
+
 function main() {
   const key = process.env.WIDGET_KEY ?? ''
   if (key.length < 16) throw new Error('Set WIDGET_KEY to a random secret of 16 characters or more.')
   const machines = machineConfigs().map(c => new Watched(c))
   if (!machines.length) throw new Error('Set T3_MACHINES, or T3_ORIGIN and T3_TOKEN.')
 
+  const notifier = new Notifier(process.env.NOTIFY_STATE || join(homedir(), '.local/state/t3-g2-bridge/notify.json'))
   let data: WidgetData | null = null
   const build = () => {
     const byId = new Map(machines.map(m => [m.id, m]))
-    data = widgetData({
-      threads: machines.flatMap(m => m.threads),
-      machines: machines.map(m => m.page()),
-      waitingOn: t => byId.get(t.machineId)?.waitingOn(t.id) ?? '',
-      now: Date.now(),
-    })
+    const threads = machines.flatMap(m => m.threads)
+    const waitingOn = (t: SummaryThread) => byId.get(t.machineId)?.waitingOn(t.id) ?? ''
+    notifier.update(threads, waitingOn, machines.length > 1)
+    data = widgetData({ threads, machines: machines.map(m => m.page()), waitingOn, now: Date.now() })
   }
   let refreshing = false
   const refresh = async () => {
@@ -176,12 +194,19 @@ function main() {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
       res.end(JSON.stringify(body))
     }
+    // Glasses notifications: the Even app polls with its recipient id, which a keyed widget request vouched for.
+    if (url.pathname === '/notify') {
+      if (req.method !== 'POST') return send(405, { error: 'method not allowed' })
+      void readBody(req).then(body => send(200, { notification: notifier.poll(recipientOf(req), body.receivedIds) }))
+      return
+    }
     if (req.method !== 'GET') return send(405, { error: 'method not allowed' })
     const authorized = keyMatches(url.searchParams.get('key') ?? '', key)
     // Without the key, /health says only that the bridge is up; machine names stay private.
-    if (url.pathname === '/health') return send(200, authorized ? { ok: true, machines: machines.map(m => ({ label: m.config.label, online: m.online })) } : { ok: true })
+    if (url.pathname === '/health') return send(200, authorized ? { ok: true, machines: machines.map(m => ({ label: m.config.label, online: m.online })), notifyPhones: notifier.boundCount } : { ok: true })
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
     if (!authorized) return send(401, { error: 'bad key' })
+    notifier.bind(recipientOf(req))
     try {
       build() // timers ("running 3:12") move on between refreshes
     } catch (error) {
