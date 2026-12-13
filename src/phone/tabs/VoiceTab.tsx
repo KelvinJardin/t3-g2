@@ -5,10 +5,101 @@ import { Select } from 'even-toolkit/web/select'
 import { Textarea } from 'even-toolkit/web/textarea'
 import { SEND_DELAYS } from '../../audio/hold'
 import type { Fleet, FleetState } from '../../fleet'
-import { DEFAULT_QUICK_REPLIES, DEFAULT_SETTINGS, MAX_QUICK_REPLIES, MAX_QUICK_REPLY, REPLY_FIT, RUNTIME_MODES, type RuntimeMode } from '../../settings'
+import {
+  AUTO_READ_SCOPES, DEFAULT_QUICK_REPLIES, DEFAULT_SETTINGS, MAX_QUICK_REPLIES, MAX_QUICK_REPLY, READ_ALOUD_PROVIDERS, READ_ALOUD_SPEEDS, REPLY_FIT, RUNTIME_MODES,
+  type AutoReadScope, type ReadAloudProvider, type ReadAloudSettings, type RuntimeMode,
+} from '../../settings'
+import { chooseSpeech, isInstalled, type SpeechCatalog } from '../../t3/readAloud'
+import { useSpeaker } from '../SoundBar'
 import { SCRATCH } from '../../t3/launch'
 import type { ServerConfig } from '../../t3/serverConfig'
 import { Row, Section, ToggleRow } from '../ui'
+
+const SAMPLE = 'This is how replies from your T3 threads will sound.'
+
+/** Read aloud: which T3 voice reads replies, and a test that also turns on the phone's sound. */
+function ReadAloud({ fleet, state }: { fleet: Fleet; state: FleetState }) {
+  const r = state.settings.readAloud
+  const machine = fleet.defaultMachine
+  const speaker = useSpeaker()
+  const [catalog, setCatalog] = useState<SpeechCatalog | null>(null)
+  const [error, setError] = useState('')
+  const set = (patch: Partial<ReadAloudSettings>) => void fleet.updateSettings({ readAloud: { ...r, ...patch } })
+
+  useEffect(() => {
+    setCatalog(null)
+    setError('')
+    if (!machine || !r.enabled) return
+    let live = true
+    machine.speechCatalog(r.provider, true).then(c => live && setCatalog(c), e => live && setError(e instanceof Error ? e.message : String(e)))
+    return () => { live = false }
+  }, [machine?.id, r.provider, r.enabled])
+
+  let choice: ReturnType<typeof chooseSpeech> | null = null
+  let problem = error || catalog?.error || ''
+  try { if (catalog && !problem) choice = chooseSpeech(catalog, r) } catch (e) { problem = e instanceof Error ? e.message : String(e) }
+  const models = (catalog?.models ?? []).filter(isInstalled)
+  const model = models.find(m => m.id === choice?.model)
+  const missing = (catalog?.models ?? []).filter(m => !isInstalled(m) && m.recommended).map(m => m.name)
+
+  const test = async () => {
+    if (!machine) return
+    await speaker.unlock()
+    try { await speaker.speak('test', SAMPLE, () => machine.speech(SAMPLE, r)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
+
+  return (
+    <Section
+      label="Read aloud"
+      note={<>Replies are read on this phone, so you hear them in your Bluetooth headphones. On the glasses, in a thread, tap then hold for <b>Read latest reply</b> or <b>Read this screen</b>; the screen scrolls along and lights up the line being read. The voice is made by your T3 machine; download local voices, or add a cloud key, in T3 Settings → Voice.</>}
+    >
+      <ToggleRow
+        label="Read replies aloud"
+        hint={r.enabled ? undefined : 'Off: nothing about reading aloud shows on the glasses or here.'}
+        checked={r.enabled}
+        onChange={enabled => { if (enabled) void speaker.unlock(); set({ enabled }) }}
+      />
+      {r.enabled && (
+        <>
+          <Row label="Voice from">
+            <Select value={r.provider} options={READ_ALOUD_PROVIDERS} onValueChange={provider => set({ provider: provider as ReadAloudProvider, model: '', voice: '' })} />
+          </Row>
+          {problem && <div className="bg-surface px-4 py-3 text-[13px] text-negative">{problem}{missing.length > 0 && r.provider === 'local' && ` Small ones that run without a GPU: Pocket TTS English, Kokoro 82M.`}</div>}
+          {models.length > 0 && (
+            <Row label="Model">
+              <Select value={choice?.model ?? ''} options={models.map(m => ({ value: m.id, label: m.name }))} onValueChange={model => set({ model, voice: '' })} />
+            </Row>
+          )}
+          {model && model.voices.length > 1 && (
+            <Row label="Voice">
+              <Select value={choice?.voice ?? ''} options={model.voices.map(v => ({ value: v, label: model.voiceNames?.[v] ?? v }))} onValueChange={voice => set({ voice })} />
+            </Row>
+          )}
+          <Row label="Speed">
+            <Select value={String(r.speed)} options={READ_ALOUD_SPEEDS.map(v => ({ value: String(v), label: `${v}×` }))} onValueChange={v => set({ speed: Number(v) })} />
+          </Row>
+          <ToggleRow label="Skip code" hint='Say "code skipped" instead of reading code blocks.' checked={r.skipCode} onChange={skipCode => set({ skipCode })} />
+          <ToggleRow
+            label="Auto-read new replies"
+            hint="Read each reply aloud when its thread finishes. Also in the glasses menu (tap, then hold) in a thread or page."
+            checked={r.autoRead}
+            onChange={autoRead => set({ autoRead })}
+          />
+          {r.autoRead && (
+            <Row label="Auto-read from">
+              <Select value={r.autoReadScope} options={AUTO_READ_SCOPES} onValueChange={autoReadScope => set({ autoReadScope: autoReadScope as AutoReadScope })} />
+            </Row>
+          )}
+          <div className="bg-surface px-4 py-3 flex justify-end gap-2">
+            {speaker.busy
+              ? <Button size="sm" variant="secondary" onClick={() => speaker.stop()}>Stop</Button>
+              : <Button size="sm" variant="secondary" disabled={!choice} onClick={() => void test()}>Test the voice</Button>}
+          </div>
+        </>
+      )}
+    </Section>
+  )
+}
 
 /** The canned replies offered in the thread menu on the glasses. Saved a moment after you stop typing. */
 function QuickReplies({ fleet, saved }: { fleet: Fleet; saved: string[] }) {
@@ -103,6 +194,8 @@ export function VoiceTab({ fleet, state }: { fleet: Fleet; state: FleetState }) 
       </Section>
 
       <QuickReplies fleet={fleet} saved={s.quickReplies} />
+
+      <ReadAloud fleet={fleet} state={state} />
 
       <Section
         label="Added to voice messages"

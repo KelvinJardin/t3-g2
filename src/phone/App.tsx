@@ -7,6 +7,7 @@ import { MachinesTab } from './tabs/MachinesTab'
 import { PagesTab } from './tabs/PagesTab'
 import { ThreadsTab } from './tabs/ThreadsTab'
 import { VoiceTab } from './tabs/VoiceTab'
+import { SoundBar } from './SoundBar'
 import { REPO_URL, useScrollFocusedIntoView, type Toast } from './ui'
 
 export { REPO_URL }
@@ -67,6 +68,7 @@ export function App({ fleet }: { fleet: Fleet }) {
             {state.phase === 'loading' ? 'Starting…' : status}
           </span>
         </header>
+        {paired && state.settings.readAloud.enabled && <SoundBar />}
         {paired && (
           <nav role="tablist" aria-label="Settings" className="mt-3 -mx-3 px-3 flex gap-3 overflow-x-auto border-b border-border [scrollbar-width:none]">
             {TABS.map(t => (

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_ALERTS, type AlertSettings } from '../settings'
 import type { PinnedThread } from '../t3/types'
-import { freshWarnings, overBudget, snapshotOf, summarize, threadAlerts } from './alerts'
+import { finishedThreads, freshWarnings, overBudget, snapshotOf, summarize, threadAlerts } from './alerts'
 
 const thread = (over: Partial<PinnedThread> = {}): PinnedThread => ({
   machineId: 'm', machineLabel: 'Mac', id: 't1', title: 'Fix login', project: '', status: 'running', needsInput: false,
@@ -60,5 +60,17 @@ describe('warnings and summaries', () => {
   })
   it('is over budget at or past the budget, never when it is off or unknown', () => {
     expect([overBudget(50, 50), overBudget(49.99, 50), overBudget(900, 0), overBudget(null, 50)]).toEqual([true, false, false, false])
+  })
+})
+
+describe('finishedThreads', () => {
+  const snap = (status: string, needsInput = false) => new Map([['m:t', { title: 'T', status: status as never, needsInput, machineId: 'm', threadId: 't', page: false }]])
+  it('reports a run that finished, failed, or stopped to ask', () => {
+    expect(finishedThreads(snap('running'), snap('completed')).map(t => t.how)).toEqual(['done'])
+    expect(finishedThreads(snap('running'), snap('failed')).map(t => t.how)).toEqual(['failed'])
+    expect(finishedThreads(snap('running'), snap('running', true)).map(t => t.how)).toEqual(['asking'])
+    expect(finishedThreads(snap('completed'), snap('waiting'))).toEqual([])
+    expect(finishedThreads(snap('completed'), snap('completed'))).toEqual([])
+    expect(finishedThreads(null, snap('completed'))).toEqual([])
   })
 })
