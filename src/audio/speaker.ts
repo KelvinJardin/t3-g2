@@ -1,0 +1,175 @@
+import type { SpeechTimings, SpokenWord } from '../t3/readAloud'
+import { pcm16ToWav } from './wav'
+
+export type SpeakerState = 'idle' | 'loading' | 'playing'
+/** Why the last reading ended: it finished, someone stopped it, or it failed. */
+export type SpeakerEnd = 'ended' | 'stopped' | 'failed'
+
+/** A started speech: its MP3 stream, the playback rate, and where to read its word timings. */
+export interface SpeechAudio {
+  url: string
+  rate: number
+  timings?: (after: number) => Promise<SpeechTimings>
+}
+
+/** A tenth of a second of silence, played from a phone tap so later playback is allowed. */
+function silence(): string {
+  const wav = pcm16ToWav(new Uint8Array(3200))
+  let binary = ''
+  for (const byte of wav) binary += String.fromCharCode(byte)
+  return `data:audio/wav;base64,${btoa(binary)}`
+}
+
+/** The offset (in the spoken text) of the last word that has started by `seconds`. */
+export function offsetAt(words: readonly SpokenWord[], seconds: number): number | null {
+  let lo = 0
+  let hi = words.length - 1
+  let found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (words[mid].startSeconds <= seconds) { found = mid; lo = mid + 1 } else hi = mid - 1
+  }
+  return found < 0 ? null : words[found].start
+}
+
+/**
+ * Plays spoken replies on the phone; the phone sends it on to whatever it plays through (Bluetooth
+ * headphones, the car, its own speaker). The glasses have no speaker.
+ *
+ * Phone web views only play sound after a touch on the phone screen, and a glasses gesture is not
+ * one. So one <audio> element is started from a phone tap (`unlock`) and reused for every reply.
+ */
+export class Speaker {
+  state: SpeakerState = 'idle'
+  lastEnd: SpeakerEnd = 'ended'
+  /** What is being read, for the glasses status line. */
+  label = ''
+  private audio: HTMLAudioElement | null = null
+  private unlocked = false
+  /** Bumped by every start and stop, so a synthesis that finishes after a stop is not played. */
+  private generation = 0
+  private words: SpokenWord[] = []
+  private duration: number | null = null
+  private textLength = 0
+  private listeners = new Set<() => void>()
+
+  get busy() { return this.state !== 'idle' }
+  get ready() { return this.unlocked }
+
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private set(state: SpeakerState, end?: SpeakerEnd) {
+    if (end) this.lastEnd = end
+    if (state === 'idle') this.label = ''
+    if (this.state === state) return
+    this.state = state
+    for (const listener of this.listeners) listener()
+  }
+
+  private element(): HTMLAudioElement {
+    if (this.audio) return this.audio
+    const audio = new Audio()
+    audio.preload = 'auto'
+    audio.addEventListener('playing', () => { if (audio.src.startsWith('http')) this.set('playing') })
+    audio.addEventListener('ended', () => { if (audio.src.startsWith('http')) this.set('idle', 'ended') })
+    audio.addEventListener('error', () => { if (audio.src.startsWith('http')) this.set('idle', 'failed') })
+    this.audio = audio
+    return audio
+  }
+
+  /** Call from a tap on the phone screen. Allows playback started later from the glasses. */
+  async unlock(): Promise<boolean> {
+    if (this.busy) return true
+    const audio = this.element()
+    try {
+      audio.src = silence()
+      await audio.play()
+      this.unlocked = true
+    } catch {
+      this.unlocked = false
+    }
+    return this.unlocked
+  }
+
+  /**
+   * Where the voice is, as an offset into the text being read: from the word timings when the server
+   * has them, otherwise from how far through the audio it is. Null before that is known.
+   */
+  spokenOffset(): number | null {
+    if (this.state !== 'playing' || !this.audio) return null
+    const at = this.audio.currentTime
+    if (this.words.length) return offsetAt(this.words, at)
+    return this.duration ? Math.min(1, at / this.duration) * this.textLength : null
+  }
+
+  /** Reads the word timings as the server makes them, until the speech is done or replaced. */
+  private async track(mine: number, timings: NonNullable<SpeechAudio['timings']>) {
+    for (let failures = 0; mine === this.generation && failures < 3;) {
+      try {
+        const next = await timings(this.words.length)
+        if (mine !== this.generation) return
+        this.words.push(...next.words)
+        if (next.durationSeconds) this.duration = next.durationSeconds
+        if (next.done) return
+      } catch {
+        failures++
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+    }
+  }
+
+  /**
+   * Reads `text` aloud with audio from `source`. Throws when the phone blocks the sound or the source
+   * fails; a stop in the meantime wins quietly.
+   */
+  async speak(label: string, text: string, source: () => Promise<SpeechAudio>): Promise<void> {
+    const mine = ++this.generation
+    this.element().pause()
+    this.words = []
+    this.duration = null
+    this.textLength = text.length
+    this.label = label
+    this.set('loading')
+    let next: SpeechAudio
+    try {
+      next = await source()
+    } catch (error) {
+      if (mine === this.generation) this.set('idle', 'failed')
+      throw error
+    }
+    if (mine !== this.generation) return
+    if (next.timings) void this.track(mine, next.timings)
+    const audio = this.element()
+    audio.src = next.url
+    audio.playbackRate = next.rate
+    // Some web views reset the rate when a new source loads.
+    audio.addEventListener('loadedmetadata', () => { audio.playbackRate = next.rate }, { once: true })
+    try {
+      await audio.play()
+    } catch (error) {
+      if (mine !== this.generation) return
+      this.set('idle', 'failed')
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        this.unlocked = false
+        throw new Error('Tap "Turn on sound" in the phone app first.')
+      }
+      throw new Error('The phone could not play the audio.')
+    }
+  }
+
+  stop() {
+    this.generation++
+    if (this.audio) {
+      this.audio.pause()
+      this.audio.removeAttribute('src')
+      this.audio.load()
+    }
+    this.set('idle', 'stopped')
+  }
+}
+
+/** One speaker, shared by the phone page and the glasses. */
+export const speaker = new Speaker()

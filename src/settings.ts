@@ -33,6 +33,60 @@ export interface NewThreadSettings {
   dashboardActions: boolean
   /** Show limits that belong to one model (like "Weekly · Fable") on the Usage page, dashboard and in warnings. */
   perModelLimits: boolean
+  /** Replies read aloud on the phone (and so its Bluetooth headphones), made by the T3 server. */
+  readAloud: ReadAloudSettings
+}
+
+export type ReadAloudProvider = 'local' | 'xai' | 'openrouter' | 'elevenlabs'
+
+export interface ReadAloudSettings {
+  /** Off by default: nothing about reading aloud shows until it is turned on. */
+  enabled: boolean
+  provider: ReadAloudProvider
+  /** Empty means the server's default (for local, the first downloaded model). */
+  model: string
+  /** Empty means the model's first voice. */
+  voice: string
+  speed: number
+  /** Say "code skipped" instead of reading code blocks. */
+  skipCode: boolean
+  /** Read each new reply aloud once its thread finishes. */
+  autoRead: boolean
+  /** Which threads auto-read listens to. */
+  autoReadScope: AutoReadScope
+}
+
+/** `open`: the thread or page on the glasses. `pinned`: that, and every pinned thread and page. */
+export type AutoReadScope = 'open' | 'pinned'
+
+export const AUTO_READ_SCOPES: Array<{ value: AutoReadScope; label: string }> = [
+  { value: 'open', label: 'The thread on the glasses' },
+  { value: 'pinned', label: 'Every pinned thread and page' },
+]
+
+export const READ_ALOUD_PROVIDERS: Array<{ value: ReadAloudProvider; label: string }> = [
+  { value: 'local', label: 'Local model (on the T3 machine)' },
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'elevenlabs', label: 'ElevenLabs' },
+  { value: 'xai', label: 'Grok TTS' },
+]
+export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5]
+export const DEFAULT_READ_ALOUD: ReadAloudSettings = { enabled: false, provider: 'local', model: '', voice: '', speed: 1, skipCode: true, autoRead: false, autoReadScope: 'open' }
+
+function normalizeReadAloud(raw: unknown): ReadAloudSettings {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const d = DEFAULT_READ_ALOUD
+  return {
+    // An early test build had an 'off' provider instead of this switch.
+    enabled: typeof o.enabled === 'boolean' ? o.enabled && o.provider !== 'off' : d.enabled,
+    provider: READ_ALOUD_PROVIDERS.some(p => p.value === o.provider) ? (o.provider as ReadAloudProvider) : d.provider,
+    model: typeof o.model === 'string' ? o.model.slice(0, 160) : d.model,
+    voice: typeof o.voice === 'string' ? o.voice.slice(0, 160) : d.voice,
+    speed: READ_ALOUD_SPEEDS.includes(o.speed as number) ? (o.speed as number) : d.speed,
+    skipCode: typeof o.skipCode === 'boolean' ? o.skipCode : d.skipCode,
+    autoRead: typeof o.autoRead === 'boolean' ? o.autoRead : d.autoRead,
+    autoReadScope: AUTO_READ_SCOPES.some(a => a.value === o.autoReadScope) ? (o.autoReadScope as AutoReadScope) : d.autoReadScope,
+  }
 }
 
 /** Short alerts across the glasses header. Each is optional. */
@@ -190,6 +244,7 @@ export const DEFAULT_SETTINGS: NewThreadSettings = {
   quickReplies: DEFAULT_QUICK_REPLIES,
   dashboardActions: true,
   perModelLimits: true,
+  readAloud: DEFAULT_READ_ALOUD,
 }
 
 const KEY = 't3g2.settings'
@@ -217,6 +272,7 @@ export function normalizeSettings(raw: unknown): NewThreadSettings {
     quickReplies: normalizeQuickReplies(o.quickReplies),
     dashboardActions: typeof o.dashboardActions === 'boolean' ? o.dashboardActions : true,
     perModelLimits: typeof o.perModelLimits === 'boolean' ? o.perModelLimits : true,
+    readAloud: normalizeReadAloud(o.readAloud),
   }
 }
 

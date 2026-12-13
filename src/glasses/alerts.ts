@@ -71,3 +71,19 @@ export function summarize(alerts: Alert[]): Alert | null {
 
 /** Today's spend is at or over the daily budget. */
 export const overBudget = (spent: number | null, budget: number) => budget > 0 && spent !== null && spent >= budget
+
+export type FinishedHow = 'done' | 'asking' | 'failed'
+
+/** Threads whose run just stopped: finished, failed, or waiting on you. For reading the reply aloud. */
+export function finishedThreads(prev: SnapMap | null, next: SnapMap): Array<ThreadSnap & { how: FinishedHow }> {
+  if (!prev) return []
+  return [...next].flatMap(([key, now]): Array<ThreadSnap & { how: FinishedHow }> => {
+    const before = prev.get(key)
+    if (!before) return []
+    // Only a real question or approval: the status `waiting` alone also shows while a new turn starts.
+    if (now.needsInput && !before.needsInput) return [{ ...now, how: 'asking' }]
+    if (!isBusy(before.status) || isBusy(now.status) || isAsking(now)) return []
+    return [{ ...now, how: now.status === 'failed' ? 'failed' : 'done' }]
+  })
+}
+

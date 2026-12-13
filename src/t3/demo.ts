@@ -1,3 +1,5 @@
+import type { SpeechCatalog } from './readAloud'
+import type { SpeechAudio } from '../audio/speaker'
 import type { Net } from '../net'
 import { currentStep, type PendingRequest, type ThreadLive } from './activity'
 import { sortTasks, type Insights, type ResetOutcome } from './insights'
@@ -263,6 +265,12 @@ export class DemoMachine extends Machine {
     return { outcome: 'reset' }
   }
   override async runTask() { this.refreshInsights() }
+  override async speechCatalog(): Promise<SpeechCatalog> {
+    return { defaultModel: '', apiKeyProvider: null, speedAppliedByProvider: true, error: 'Reading aloud needs a paired T3 server.', models: [] }
+  }
+  override async speech(): Promise<SpeechAudio> {
+    throw new Error('Reading aloud needs a paired T3 server.')
+  }
   override async setTaskPaused(id: string, paused: boolean) {
     if (id === 'k2') this.demoTaskPaused = paused
     this.refreshInsights()

@@ -291,6 +291,8 @@ export function chatLines(
   limit = MAX_MESSAGES,
   senderName: (threadId: string) => string | undefined = () => undefined,
   gap = true,
+  /** Filled with where each reply's lines are: [first line, line count]. */
+  spans?: Map<ThreadMessage['id'], [number, number]>,
 ): string[] {
   const lines: string[] = []
   const recent = messages.filter(m => m.role === 'user' || m.role === 'assistant').slice(-limit)
@@ -308,6 +310,7 @@ export function chatLines(
     } else {
       const body = wrapWidth(text, widthPx - charWidth('…'))
       if (message.streaming) body[body.length - 1] = `${body.at(-1) ?? ''}…`
+      spans?.set(message.id, [lines.length, body.length])
       lines.push(...body)
     }
   }
