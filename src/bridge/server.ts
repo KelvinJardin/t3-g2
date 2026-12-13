@@ -204,6 +204,12 @@ function main() {
     const authorized = keyMatches(url.searchParams.get('key') ?? '', key)
     // Without the key, /health says only that the bridge is up; machine names stay private.
     if (url.pathname === '/health') return send(200, authorized ? { ok: true, machines: machines.map(m => ({ label: m.config.label, online: m.online })), notifyPhones: notifier.boundCount } : { ok: true })
+    // GET /notify-test?key=...&delay=30 queues a test pop-up for every bound phone.
+    if (url.pathname === '/notify-test') {
+      if (!authorized) return send(401, { error: 'bad key' })
+      const delay = Math.min(600, Math.max(0, Number(url.searchParams.get('delay') ?? 0) || 0))
+      return send(200, { queued: notifier.test(Date.now() + delay * 1000), phones: notifier.boundCount })
+    }
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
     if (!authorized) return send(401, { error: 'bad key' })
     notifier.bind(recipientOf(req))

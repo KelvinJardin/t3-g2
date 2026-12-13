@@ -53,3 +53,13 @@ describe('Notifier', () => {
 it('puts the notify endpoint next to the widget endpoint', () => {
   expect(notifyEndpoint('https://home.example.ts.net:8444/widget')).toBe('https://home.example.ts.net:8444/notify')
 })
+
+it('shows a test notice once it is due', () => {
+  const n = new Notifier()
+  n.bind('phone')
+  n.test(Date.now() + 60_000)
+  expect(n.poll('phone', [])).toBeNull()
+  const now = n.test(Date.now() - 1)
+  expect(n.poll('phone', [])!.id).toBe(now.id)
+  expect(n.poll('phone', [now.id])).toBeNull()
+})

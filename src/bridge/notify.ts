@@ -23,6 +23,8 @@ export class Notifier {
   /** When each asking thread started asking (its updatedAt then), so its notice keeps one id. */
   private since = new Map<string, string>()
   private notices: Notice[] = []
+  /** Test notices (from /notify-test), each shown from its time on. */
+  private tests: Array<Notice & { at: number }> = []
 
   constructor(private readonly file?: string) {
     if (!file) return
@@ -65,6 +67,13 @@ export class Notifier {
     }).sort((a, b) => Date.parse(a.sinceAt) - Date.parse(b.sinceAt)).map(({ sinceAt: _, ...n }) => n)
   }
 
+  /** Queues a test notice for every bound phone, shown from `at` on (kept for 10 minutes). */
+  test(at: number): Notice {
+    const notice = { id: `test:${at}`, title: 'T3 Code test', description: 'Glasses notifications work. A thread that needs you shows here.' }
+    this.tests = [...this.tests.filter(t => t.at > Date.now() - 10 * 60_000), { ...notice, at }]
+    return notice
+  }
+
   /**
    * One notify POST: record what was accepted, then return the first notice this phone has not
    * accepted yet. Unknown recipients get nothing.
@@ -75,6 +84,7 @@ export class Notifier {
     const acked = this.acked.get(recipient) ?? []
     const next = [...acked, ...ids.filter(id => !acked.includes(id))].slice(-ACKED_MAX)
     this.acked.set(recipient, next)
-    return this.notices.find(n => !next.includes(n.id)) ?? null
+    const due = this.tests.filter(t => t.at <= Date.now()).map(({ at: _, ...n }) => n)
+    return [...due, ...this.notices].find(n => !next.includes(n.id)) ?? null
   }
 }
