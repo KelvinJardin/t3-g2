@@ -227,7 +227,10 @@ function main() {
     if (url.pathname === '/notify-test') {
       if (!authorized) return send(401, { error: 'bad key' })
       const delay = Math.min(600, Math.max(0, Number(url.searchParams.get('delay') ?? 0) || 0))
-      return send(200, { queued: notifier.test(Date.now() + delay * 1000), phones: notifier.boundCount })
+      const at = Date.now() + delay * 1000
+      // ?all=1 queues one of each kind (question, finished, failed, limit, spend).
+      const queued = url.searchParams.get('all') ? notifier.testAll(at) : [notifier.test(at).id]
+      return send(200, { queued, phones: notifier.boundCount })
     }
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
     if (!authorized) return send(401, { error: 'bad key' })

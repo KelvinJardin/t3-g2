@@ -79,6 +79,20 @@ const short = (text: string, max: number) => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
+const WORDS: Record<Kind, [string, string]> = {
+  ask: ['Needs you', 'Waiting for your answer.'],
+  finished: ['Finished', 'Ready for your next message.'],
+  failed: ['Failed', 'The run failed.'],
+}
+
+/** A thread's pop-up: what happened and its name, then the summary or a plain line. */
+function threadNotice(e: Pick<ThreadEvent, 'kind' | 'name' | 'summary'>, prefs: NotifyPrefs): Omit<Notice, 'id'> {
+  return {
+    title: short(`${WORDS[e.kind][0]}: ${e.name}`, 100),
+    description: short((prefs.detail === 'summary' && e.summary.trim()) || WORDS[e.kind][1], 1000),
+  }
+}
+
 export class Notifier {
   private recipients: string[] = []
   private prefs = new Map<string, NotifyPrefs>()
@@ -90,8 +104,8 @@ export class Notifier {
   private done: ThreadEvent[] = []
   private statuses: Map<string, string> | null = null
   private machines: PageMachine[] = []
-  /** Test notices (from /notify-test), each shown from its time on. */
-  private tests: Array<Notice & { at: number }> = []
+  /** Test notices (from /notify-test), each shown from its time on, worded for the phone's choices. */
+  private tests: Array<{ id: string; at: number; make: (prefs: NotifyPrefs) => Notice }> = []
 
   constructor(private readonly file?: string) {
     if (!file) return
@@ -178,8 +192,29 @@ export class Notifier {
   /** Queues a test notice for every bound phone, shown from `at` on (kept for 10 minutes). */
   test(at: number): Notice {
     const notice = { id: `test:${at}`, title: 'T3 Code test', description: 'Glasses notifications work. A thread that needs you shows here.' }
-    this.tests = [...this.tests.filter(t => t.at > Date.now() - 10 * 60_000), { ...notice, at }]
+    this.queueTests([{ id: notice.id, at, make: () => notice }])
     return notice
+  }
+
+  /** One sample of each kind of pop-up, in the phone's wording. The Even app takes one a minute. */
+  testAll(at: number): string[] {
+    const sample = (kind: Kind, name: string, summary: string, i: number) => {
+      const id = `test:${at}:${kind}`
+      return { id, at: at + i, make: (prefs: NotifyPrefs) => ({ ...threadNotice({ kind, name, summary }, prefs), id }) }
+    }
+    const items = [
+      sample('ask', 'Test thread', 'Run the database migration now? (yes / no)', 0),
+      sample('finished', 'Test thread', 'Done: the tests pass and the PR is ready for review.', 1),
+      sample('failed', 'Test thread', 'npm test failed: 2 tests in src/api.test.ts.', 2),
+      { id: `test:${at}:limit`, at: at + 3, make: () => ({ id: `test:${at}:limit`, title: 'T3 Code limit', description: 'Claude weekly 92% used · resets in 2d 4h (test)' }) },
+      { id: `test:${at}:budget`, at: at + 4, make: (p: NotifyPrefs) => ({ id: `test:${at}:budget`, title: 'T3 Code spend', description: `Today's spend is $31.20, over your ${money(p.budget || 25)} budget. (test)` }) },
+    ]
+    this.queueTests(items)
+    return items.map(t => t.id)
+  }
+
+  private queueTests(items: Notifier['tests']) {
+    this.tests = [...this.tests.filter(t => t.at > Date.now() - 10 * 60_000), ...items]
   }
 
   /** Everything this phone wants to hear about now, oldest first, as pop-ups. */
@@ -188,16 +223,7 @@ export class Notifier {
       e.kind === 'ask' ? prefs.asking
         : e.kind === 'finished' ? prefs.finishedPinned && e.pinned
           : prefs.failed === 'all' || (prefs.failed === 'pinned' && e.pinned)
-    const words: Record<Kind, [string, string]> = {
-      ask: ['Needs you', 'Waiting for your answer.'],
-      finished: ['Finished', 'Ready for your next message.'],
-      failed: ['Failed', 'The run failed.'],
-    }
-    const threads = [...this.asks, ...this.done].filter(wanted).sort((a, b) => a.at - b.at).map(e => ({
-      id: e.id,
-      title: short(`${words[e.kind][0]}: ${e.name}`, 100),
-      description: short((prefs.detail === 'summary' && e.summary) || words[e.kind][1], 1000),
-    }))
+    const threads = [...this.asks, ...this.done].filter(wanted).sort((a, b) => a.at - b.at).map(e => ({ ...threadNotice(e, prefs), id: e.id }))
 
     const day = dayIn(prefs.tz, now)
     const limits = limitWarnings(usageAccounts(this.machines), prefs.limitPercent, now)
@@ -219,10 +245,9 @@ export class Notifier {
     const acked = this.acked.get(recipient) ?? []
     const next = [...acked, ...ids.filter(id => !acked.includes(id))].slice(-ACKED_MAX)
     this.acked.set(recipient, next)
-    const due = this.tests.filter(t => t.at <= now).map(({ at: _, ...n }) => n)
-    const test = due.find(n => !next.includes(n.id))
-    if (test) return test
     const prefs = this.prefs.get(recipient) ?? DEFAULT_PREFS
+    const test = this.tests.filter(t => t.at <= now).sort((a, b) => a.at - b.at).find(t => !next.includes(t.id))
+    if (test) return test.make(prefs)
     if (isQuiet(prefs, now)) return null
     return this.noticesFor(prefs, now).find(n => !next.includes(n.id)) ?? null
   }
