@@ -967,10 +967,10 @@ export class GlassesController {
   /** The status row: recording beats notices beats live activity beats the scroll hint. */
   private statusRow(busy: boolean): { text: string; brightness: number } {
     if (this.recorder.paused) {
-      return { text: `□ paused ${clock(this.recorder.elapsedMs)}   hold: continue · tap: send · swipe: discard`, brightness: BRIGHT }
+      return { text: `□ review ${clock(this.recorder.elapsedMs)}   tap: send · swipe: discard · hold: continue`, brightness: BRIGHT }
     }
     if (this.recorder.recording) {
-      return { text: `● REC ${clock(this.recorder.elapsedMs)}   ${this.levels.join('')}   ${this.latched ? 'tap: send · double tap: pause' : 'release to send'}`, brightness: BRIGHT }
+      return { text: `● REC ${clock(this.recorder.elapsedMs)}   ${this.levels.join('')}   ${this.latched ? 'tap: stop and review' : 'release to send'}`, brightness: BRIGHT }
     }
     if (this.recorder.busy) return { text: '● opening mic…', brightness: BRIGHT }
     if (this.hold && this.awaitingWords) return { text: `${spinner(this.tick)} transcribing… · tap+hold: cancel`, brightness: BRIGHT }
@@ -1706,6 +1706,13 @@ export class GlassesController {
     if (await this.recorder.pause()) await this.refresh()
   }
 
+  /** Hands-free tap: stop the mic and wait for a second tap to send. */
+  private async reviewRecording() {
+    await this.pauseRecording()
+    // Nothing was said: there is nothing to review, so leave hands-free mode.
+    if (!this.recorder.busy) { this.latched = false; await this.refresh() }
+  }
+
   private async cancelRecording(reason?: string) {
     this.latched = false
     await this.recorder.cancel()
@@ -1837,9 +1844,10 @@ export class GlassesController {
       return
     }
 
-    // A hands-free recording: tap sends. Swipes are ignored so a stray one cannot lose it.
+    // A hands-free recording: tap stops it for review (a second tap sends), so a stray tap cannot
+    // send it. Swipes are ignored so a stray one cannot lose it.
     if (this.latched && this.recorder.busy) {
-      if (any(T.CLICK_EVENT)) void this.stopAndSend()
+      if (any(T.CLICK_EVENT)) void this.reviewRecording()
       return
     }
 
