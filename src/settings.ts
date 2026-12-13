@@ -1,5 +1,5 @@
 import { DEFAULT_SEND_DELAY, normalizeSendDelay } from './audio/hold'
-import { DEFAULT_VOICE_PROMPT, OLD_VOICE_PROMPTS } from './config'
+import { DEFAULT_RECORD_LIMIT, DEFAULT_VOICE_PROMPT, OLD_VOICE_PROMPTS, RECORD_LIMITS } from './config'
 import type { Store } from './t3/session'
 
 export type RuntimeMode = 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access'
@@ -19,6 +19,8 @@ export interface NewThreadSettings {
   transcribeOnServer: boolean
   /** Seconds to wait before a voice message goes out, during which it can be cancelled. 0 sends at once. */
   sendDelay: number
+  /** The longest voice message, in seconds; at this length it sends on its own. */
+  maxRecordSeconds: number
   /** How much the glasses fit on screen. The font itself has a fixed size. */
   density: Density
   /** What one swipe moves in a thread or a page: a couple of lines, or a whole screen. */
@@ -299,6 +301,7 @@ export const DEFAULT_SETTINGS: NewThreadSettings = {
   voiceNote: DEFAULT_VOICE_NOTE,
   transcribeOnServer: true,
   sendDelay: DEFAULT_SEND_DELAY,
+  maxRecordSeconds: DEFAULT_RECORD_LIMIT,
   density: 'comfortable',
   scrollBy: 'line',
   clock: '12h',
@@ -332,6 +335,7 @@ export function normalizeSettings(raw: unknown): NewThreadSettings {
     voiceNote: text(o.voiceNote, DEFAULT_VOICE_NOTE).trim(),
     transcribeOnServer: typeof o.transcribeOnServer === 'boolean' ? o.transcribeOnServer : true,
     sendDelay: normalizeSendDelay(o.sendDelay),
+    maxRecordSeconds: RECORD_LIMITS.includes(o.maxRecordSeconds as number) ? (o.maxRecordSeconds as number) : DEFAULT_RECORD_LIMIT,
     density: o.density === 'compact' ? 'compact' : 'comfortable',
     scrollBy: o.scrollBy === 'page' ? 'page' : 'line',
     clock: CLOCKS.some(c => c.value === o.clock) ? (o.clock as ClockFormat) : DEFAULT_SETTINGS.clock,

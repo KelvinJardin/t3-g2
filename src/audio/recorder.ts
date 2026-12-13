@@ -30,6 +30,8 @@ export class Recorder {
   constructor(
     private readonly bridge: EvenAppBridge,
     private readonly onLimit: () => void,
+    /** The longest recording, read at each start so a changed setting applies to the next one. */
+    private readonly maxMs: () => number = () => MAX_RECORD_MS,
   ) {}
 
   get busy() { return this.state !== 'idle' }
@@ -69,7 +71,7 @@ export class Recorder {
     this.state = 'recording'
     this.segmentStart = Date.now()
     clearTimeout(this.limitTimer)
-    this.limitTimer = setTimeout(this.onLimit, Math.max(0, MAX_RECORD_MS - this.bankedMs))
+    this.limitTimer = setTimeout(this.onLimit, Math.max(0, this.maxMs() - this.bankedMs))
     return true
   }
 
@@ -77,7 +79,7 @@ export class Recorder {
     if (this.state !== 'recording') return
     this.chunks.push(chunk)
     this.bytes += chunk.byteLength
-    if (this.bytes >= (MAX_RECORD_MS / 1000) * BYTES_PER_SECOND) this.onLimit()
+    if (this.bytes >= (this.maxMs() / 1000) * BYTES_PER_SECOND) this.onLimit()
   }
 
   /** Mic off, audio kept. No-op unless recording. */

@@ -18,6 +18,7 @@ import type { Session } from './session'
 import { applyShellItem, emptyShell, type ShellItem, type ShellState } from './shellStore'
 import { openStream, type StreamHandle } from './stream'
 import { transcribe, TranscribeError } from './transcribe'
+import { BYTES_PER_SECOND } from '../audio/wav'
 import type { PinnedThread, ThreadMessage, ThreadStatus } from './types'
 import { fetchShell } from './http'
 import { fromSnapshot as shellFromSnapshot } from './shellStore'
@@ -315,7 +316,9 @@ export class Machine {
   async transcribe(pcm16: Uint8Array): Promise<string | null> {
     if (this.noTranscription) return null
     try {
-      return await this.guard(() => transcribe(this.net, this.session, pcm16))
+      // Long messages take longer to transcribe: a minute, plus the length of the audio.
+      const audioMs = (pcm16.byteLength / BYTES_PER_SECOND) * 1000
+      return await this.guard(() => transcribe(this.net, this.session, pcm16, 60_000 + audioMs))
     } catch (error) {
       if (error instanceof AuthError) throw error
       if (error instanceof TranscribeError && error.reason === 'unsupported') this.noTranscription = true

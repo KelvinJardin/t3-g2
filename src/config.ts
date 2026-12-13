@@ -2,6 +2,9 @@
 export const DEFAULT_SERVER: string = import.meta.env?.VITE_T3_SERVER ?? ''
 
 export const MAX_RECORD_MS = 60_000
+/** Longest voice message choices, in seconds (phone Voice tab). */
+export const RECORD_LIMITS = [60, 120, 180, 300, 600]
+export const DEFAULT_RECORD_LIMIT = 180
 
 export const DEFAULT_VOICE_PROMPT =
   'Voice message from my Even G2 glasses (WAV attached). Transcribe it locally, e.g. whisper-cli with ' +

@@ -248,7 +248,7 @@ export class GlassesController {
     private readonly fleet: Fleet,
     private readonly store: { get(k: string): Promise<string | null>; set(k: string, v: string): Promise<void> },
   ) {
-    this.recorder = new Recorder(bridge, () => void this.stopAndSend())
+    this.recorder = new Recorder(bridge, () => void this.stopAndSend(), () => this.fleet.state.settings.maxRecordSeconds * 1000)
   }
 
   async start() {

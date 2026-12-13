@@ -4,6 +4,7 @@ import { Input } from 'even-toolkit/web/input'
 import { Select } from 'even-toolkit/web/select'
 import { Textarea } from 'even-toolkit/web/textarea'
 import { SEND_DELAYS } from '../../audio/hold'
+import { RECORD_LIMITS } from '../../config'
 import type { Fleet, FleetState } from '../../fleet'
 import {
   AUTO_READ_SCOPES, DEFAULT_QUICK_REPLIES, DEFAULT_SETTINGS, MAX_QUICK_REPLIES, MAX_QUICK_REPLY, READ_ALOUD_PROVIDERS, READ_ALOUD_SPEEDS, REPLY_FIT, RUNTIME_MODES,
@@ -189,6 +190,13 @@ export function VoiceTab({ fleet, state }: { fleet: Fleet; state: FleetState }) 
             value={String(s.sendDelay)}
             options={SEND_DELAYS.map(v => ({ value: String(v), label: v === 0 ? 'Send right away' : `${v} second${v === 1 ? '' : 's'}` }))}
             onValueChange={v => void fleet.updateSettings({ sendDelay: Number(v) })}
+          />
+        </Row>
+        <Row label="Longest message" hint="A recording stops and sends at this length. Long messages take longer to transcribe.">
+          <Select
+            value={String(s.maxRecordSeconds)}
+            options={RECORD_LIMITS.map(v => ({ value: String(v), label: v < 120 ? `${v} seconds` : `${v / 60} minutes` }))}
+            onValueChange={v => void fleet.updateSettings({ maxRecordSeconds: Number(v) })}
           />
         </Row>
       </Section>
