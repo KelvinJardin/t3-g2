@@ -1360,7 +1360,7 @@ export class GlassesController {
   private readingRow() {
     const what = speaker.state === 'loading' ? `${spinner(this.tick)} getting voice` : '▶ reading aloud'
     const more = this.readQueue.length ? ` (+${this.readQueue.length})` : ''
-    return { text: `${what}${speaker.label ? ` · ${speaker.label}` : ''}${more}   menu: stop`, brightness: BRIGHT }
+    return { text: `${what}${speaker.label ? ` · ${speaker.label}` : ''}${more}   2x: stop`, brightness: BRIGHT }
   }
 
   private async toggleAutoRead() {
@@ -1806,6 +1806,8 @@ export class GlassesController {
       // paused, ignore them so the recording survives a stack of notifications.
       if (this.recorder.recording || (this.recorder.busy && !this.recorder.paused)) void this.pauseRecording()
       else if (this.recorder.paused) return
+      // While reading aloud, the first double tap only stops the voice; the next one goes back.
+      else if (speaker.busy) speaker.stop()
       else if (this.screen === 'answer') void this.closeAnswer()
       else if (this.screen === 'thread') void this.closeThread()
       else if (this.screen === 'compose') { this.screen = 'list'; void this.renderList() }
