@@ -970,7 +970,7 @@ export class GlassesController {
       return { text: `□ review ${clock(this.recorder.elapsedMs)}   tap: send · swipe: discard · hold: continue`, brightness: BRIGHT }
     }
     if (this.recorder.recording) {
-      return { text: `● REC ${clock(this.recorder.elapsedMs)}   ${this.levels.join('')}   ${this.latched ? 'tap: stop and review' : 'release to send'}`, brightness: BRIGHT }
+      return { text: `● REC ${clock(this.recorder.elapsedMs)}   ${this.levels.join('')}   ${this.latched ? 'tap: stop and review' : 'release to review'}`, brightness: BRIGHT }
     }
     if (this.recorder.busy) return { text: '● opening mic…', brightness: BRIGHT }
     if (this.hold && this.awaitingWords) return { text: `${spinner(this.tick)} transcribing… · tap+hold: cancel`, brightness: BRIGHT }
@@ -1547,7 +1547,7 @@ export class GlassesController {
     const ok = await this.recorder.start(this.sdk.AudioInputSource.Glasses as AudioSource)
     await pending
     if (!ok) return this.showNotice('Mic unavailable. Check the Even app permissions.')
-    if (this.recorder.releasedWhileOpening) return this.stopAndSend()
+    if (this.recorder.releasedWhileOpening) return this.reviewRecording()
     await this.refresh()
   }
 
@@ -1834,7 +1834,8 @@ export class GlassesController {
     }
     if (sys === T.LONG_PRESS_RELEASE_EVENT) {
       if (this.latched) return
-      if (this.recorder.recording || (this.recorder.busy && !this.recorder.paused)) void this.stopAndSend()
+      // Releasing stops for review (tap sends), so a finger that slips off cannot send a fragment.
+      if (this.recorder.recording || (this.recorder.busy && !this.recorder.paused)) void this.reviewRecording()
       return
     }
 
