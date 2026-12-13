@@ -8,6 +8,8 @@
  */
 
 export const WIDGET_KEY_STORAGE = 't3g2.widgetKey'
+/** The glasses pop-up choices, as JSON, sent to the bridge with each widget request. */
+export const NOTIFY_PREFS_STORAGE = 't3g2.notifyPrefs'
 
 /** Card 352x288 and Expanded 576x288; the firmware font draws 28 px lines. */
 const LINE = 28
@@ -83,16 +85,17 @@ export function widgetManifest(endpoint: string) {
     layout: 'layout.json',
     config: {
       key: { type: 'string', source: { localStorage: WIDGET_KEY_STORAGE }, required: false },
+      prefs: { type: 'string', source: { localStorage: NOTIFY_PREFS_STORAGE }, required: false },
     },
     data: {
       interval: 60,
       endpoint,
-      request: { method: 'GET', query: { key: { from: 'config.key' } } },
+      request: { method: 'GET', query: { key: { from: 'config.key' }, prefs: { from: 'config.prefs' } } },
       responseMap: Object.fromEntries(WIDGET_FIELDS.map(f => [f, `$.${f}`])),
     },
     // Glasses pop-ups when a thread needs you, polled by the Even app even when this app is closed.
     notify: { interval: 60, endpoint: notifyEndpoint(endpoint) },
-    defaultData: { config: { key: '' }, response: DEFAULT_DATA },
+    defaultData: { config: { key: '', prefs: '' }, response: DEFAULT_DATA },
     bindings: Object.fromEntries(WIDGET_FIELDS.map(f => [f, { from: `data.${f}` }])),
   }
 }

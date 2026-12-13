@@ -26,7 +26,7 @@ import { fetchShell, fetchThread } from '../t3/http'
 import { DIAGNOSTICS_SCOPE, emptyInsights, hasScope, readLimits, readUsage, type Insights } from '../t3/insights'
 import { isOtherThread, pinnedThreads, toPinned } from '../t3/pinned'
 import type { Session } from '../t3/session'
-import { Notifier } from './notify'
+import { Notifier, parsePrefs } from './notify'
 import { needsYou, widgetData, type SummaryThread } from './summary'
 import type { WidgetData } from './widget'
 
@@ -132,6 +132,12 @@ class Watched {
 
   waitingOn(threadId: string) { return this.waiting.get(threadId)?.text ?? '' }
 
+  /** The newest reply in a thread, for a notification's summary. */
+  async latestReply(threadId: string): Promise<string> {
+    const live = fromSnapshot(await fetchThread(net, this.session, threadId) as never)
+    return [...live.messages].reverse().find(m => m.role === 'assistant' && m.text.trim())?.text ?? ''
+  }
+
   page(): PageMachine { return { id: this.id, label: this.config.label, online: this.online, insights: this.insights } }
 }
 
@@ -167,8 +173,9 @@ function main() {
     const byId = new Map(machines.map(m => [m.id, m]))
     const threads = machines.flatMap(m => m.threads)
     const waitingOn = (t: SummaryThread) => byId.get(t.machineId)?.waitingOn(t.id) ?? ''
-    notifier.update(threads, waitingOn, machines.length > 1)
-    data = widgetData({ threads, machines: machines.map(m => m.page()), waitingOn, now: Date.now() })
+    const pages = machines.map(m => m.page())
+    notifier.update(threads, waitingOn, pages)
+    data = widgetData({ threads, machines: pages, waitingOn, now: Date.now() })
   }
   let refreshing = false
   const refresh = async () => {
@@ -177,6 +184,11 @@ function main() {
     try {
       await Promise.all(machines.map(m => m.refresh()))
       build()
+      // Runs that just ended: read their reply, for phones that want a summary in the pop-up.
+      const byId = new Map(machines.map(m => [m.id, m]))
+      await Promise.all(notifier.needSummary().map(async e => {
+        try { notifier.setSummary(e.id, (await byId.get(e.machineId)?.latestReply(e.threadId)) || ' ') } catch { /* next refresh */ }
+      }))
     } catch (error) {
       console.error(`refresh: ${error instanceof Error ? error.message : error}`)
     } finally {
@@ -220,7 +232,7 @@ function main() {
     if (url.pathname !== '/widget') return send(404, { error: 'not found' })
     if (!authorized) return send(401, { error: 'bad key' })
     if (recipientOf(req) && !notifier.knows(recipientOf(req))) console.log(`notify: linked phone ${recipientOf(req).slice(0, 6)}`)
-    notifier.bind(recipientOf(req))
+    notifier.bind(recipientOf(req), parsePrefs(url.searchParams.get('prefs')))
     try {
       build() // timers ("running 3:12") move on between refreshes
     } catch (error) {

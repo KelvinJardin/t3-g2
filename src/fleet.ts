@@ -10,7 +10,7 @@ import { Machine, type LinkState, type MachineRecord } from './t3/machine'
 import { parsePairing } from './t3/pairing'
 import { sessionExpired, type Store } from './t3/session'
 import type { PinnedThread } from './t3/types'
-import { WIDGET_KEY_STORAGE } from './bridge/widget'
+import { NOTIFY_PREFS_STORAGE, WIDGET_KEY_STORAGE } from './bridge/widget'
 
 export interface MachineView {
   id: string
@@ -93,6 +93,7 @@ export class Fleet {
 
   async init() {
     const settings = await loadSettings(this.store)
+    void this.syncNotifyPrefs(settings)
     let records: MachineRecord[] = []
     try { records = JSON.parse((await this.store.get(MACHINES_KEY)) ?? '[]') } catch { records = [] }
     const expired = records.filter(r => sessionExpired(r.session))
@@ -242,6 +243,15 @@ export class Fleet {
     this.recompute(true)
   }
 
+  /**
+   * The pop-up choices, where the widget reads them: the Even app sends them to the bridge with its
+   * next widget request (it re-sends when they change), so the bridge knows what to notify about.
+   */
+  private async syncNotifyPrefs(settings: NewThreadSettings) {
+    const prefs = JSON.stringify({ ...settings.notify, budget: settings.dailyBudget, tz: Intl.DateTimeFormat().resolvedOptions().timeZone })
+    if ((await this.store.get(NOTIFY_PREFS_STORAGE)) !== prefs) await this.store.set(NOTIFY_PREFS_STORAGE, prefs)
+  }
+
   /** The key the G2 Dashboard widget sends to the bridge. Kept as its own storage entry, which the widget reads. */
   widgetKey(): Promise<string> {
     return this.store.get(WIDGET_KEY_STORAGE).then(v => v ?? '')
@@ -317,6 +327,7 @@ export class Fleet {
     const settings = { ...this.state.settings, ...patch }
     this.state = { ...this.state, settings }
     await saveSettings(this.store, settings)
+    await this.syncNotifyPrefs(settings)
     this.recompute(true)
   }
 

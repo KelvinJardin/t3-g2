@@ -31,6 +31,8 @@ export interface NewThreadSettings {
   startPage: Page
   threadPages: ThreadPage[]
   alerts: AlertSettings
+  /** Glasses pop-ups sent by the widget bridge. */
+  notify: NotifySettings
   /** Daily spend, in dollars, past which the header warns. 0 is off. */
   dailyBudget: number
   /** Replies offered in the thread menu on the glasses; empty hides them. */
@@ -104,6 +106,46 @@ export interface AlertSettings {
   pageUpdated: boolean
   /** Warn when a usage limit passes this percent. 0 is off. */
   limitPercent: number
+}
+
+/** Glasses pop-ups (sent by the widget bridge), shown even when the app is closed. */
+export interface NotifySettings {
+  /** A pinned thread finished and waits for your next message. */
+  finishedPinned: boolean
+  /** Any thread (pinned or not) asks a question or wants an approval. */
+  asking: boolean
+  failed: 'pinned' | 'all' | 'off'
+  /** A usage limit passed this percent. 0 is off. */
+  limitPercent: number
+  /** Today's spend reached the daily budget (when one is set). */
+  overBudget: boolean
+  /** Quiet hours, "HH:MM" each; equal (or empty) is off. */
+  quietFrom: string
+  quietTo: string
+  /** What the pop-up says: the thread's name only, or a short summary too. */
+  detail: 'name' | 'summary'
+}
+
+export const DEFAULT_NOTIFY: NotifySettings = {
+  finishedPinned: true, asking: true, failed: 'pinned', limitPercent: 90, overBudget: true, quietFrom: '', quietTo: '', detail: 'name',
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+
+export function normalizeNotify(raw: unknown): NotifySettings {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const flag = (key: 'finishedPinned' | 'asking' | 'overBudget') => (typeof o[key] === 'boolean' ? (o[key] as boolean) : DEFAULT_NOTIFY[key])
+  const time = (v: unknown) => (typeof v === 'string' && HHMM.test(v) ? v : '')
+  return {
+    finishedPinned: flag('finishedPinned'),
+    asking: flag('asking'),
+    failed: o.failed === 'all' || o.failed === 'off' ? o.failed : 'pinned',
+    limitPercent: LIMIT_THRESHOLDS.includes(o.limitPercent as number) ? (o.limitPercent as number) : DEFAULT_NOTIFY.limitPercent,
+    overBudget: flag('overBudget'),
+    quietFrom: time(o.quietFrom),
+    quietTo: time(o.quietTo),
+    detail: o.detail === 'summary' ? 'summary' : 'name',
+  }
 }
 
 export const LIMIT_THRESHOLDS = [0, 70, 80, 90, 95]
@@ -263,6 +305,7 @@ export const DEFAULT_SETTINGS: NewThreadSettings = {
   startPage: 'pinned',
   threadPages: [],
   alerts: DEFAULT_ALERTS,
+  notify: DEFAULT_NOTIFY,
   dailyBudget: 0,
   quickReplies: DEFAULT_QUICK_REPLIES,
   dashboardActions: true,
@@ -294,6 +337,7 @@ export function normalizeSettings(raw: unknown): NewThreadSettings {
     // Settings saved before the Scheduled tasks page existed (they have no `alerts` yet) get it switched on.
     ...pagesOf(Array.isArray(o.pages) && o.alerts === undefined && !o.pages.includes('tasks') ? [...o.pages, 'tasks'] : o.pages, o.startPage, normalizeThreadPages(o.threadPages)),
     alerts: normalizeAlerts(o.alerts),
+    notify: normalizeNotify(o.notify),
     dailyBudget: BUDGETS.includes(o.dailyBudget as number) ? (o.dailyBudget as number) : 0,
     quickReplies: normalizeQuickReplies(o.quickReplies),
     dashboardActions: typeof o.dashboardActions === 'boolean' ? o.dashboardActions : true,
