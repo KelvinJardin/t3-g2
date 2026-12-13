@@ -57,6 +57,8 @@ const MENU_PAGE_REFRESH = 11
 const MENU_QUICK = 40
 /** How long an alert stays in the header. */
 const ALERT_MS = 8_000
+/** Extra room in the thread title row for the count of other threads waiting on you. */
+const WAITING_W = 110
 /** Menu ids for switching page: MENU_PAGE + the page's index in PAGES. */
 const MENU_PAGE = 20
 const ROWS_TOTAL = 10
@@ -96,6 +98,7 @@ const MENU_READ_SCREEN = 16
 const MENU_STOP_READING = 17
 const MENU_AUTO_READ = 18
 const MENU_PIN = 19
+const MENU_OPEN_WAITING = 35
 const IMAGE_NAME = 'image'
 
 /** A picture on a page: a PNG for the glasses' image container. */
@@ -1027,7 +1030,10 @@ export class GlassesController {
     const loading = !this.live.sequence && !this.live.messages.length
     const mark = markFor(thread.status, thread.needsInput, false)
     const runMs = thread.runStartedAt ? Date.now() - Date.parse(thread.runStartedAt) : null
-    const badge = alignRight(titleBadge(mark, runMs), TITLE_SIDE_W - 6)
+    // Other threads waiting on you stay counted at the top, beside this thread's own state.
+    const waiting = this.waitingThreads().length
+    const sideW = TITLE_SIDE_W + (waiting ? WAITING_W : 0)
+    const badge = alignRight(`${waiting ? `${MARK.ask}${waiting} waiting  ` : ''}${titleBadge(mark, runMs)}`, sideW - 6)
     const time = this.clockBox()
     const edge = FULL_W - time.w
     const multi = this.fleet.state.machines.length > 1
@@ -1035,8 +1041,8 @@ export class GlassesController {
     const status = this.statusRow(busy)
     const bar = chatBar(lines.length, rows, this.scroll.fromBottom)
     return this.draw(`thread:${keyOf(thread)}:${time.w}:${lit ? 'read' : ''}`, [
-      { slot: 'head', x: 0, y: rowY(0), w: edge - TITLE_SIDE_W, h: rowsH(1), text: fitWidth(this.activeAlert()?.text ?? title, edge - TITLE_SIDE_W - 8), brightness: BRIGHT },
-      { slot: 'side', x: edge - TITLE_SIDE_W, y: rowY(0), w: TITLE_SIDE_W, h: rowsH(1), text: badge, brightness: mark === 'run' || mark === 'ask' ? BRIGHT : DIM },
+      { slot: 'head', x: 0, y: rowY(0), w: edge - sideW, h: rowsH(1), text: fitWidth(this.activeAlert()?.text ?? title, edge - sideW - 8), brightness: BRIGHT },
+      { slot: 'side', x: edge - sideW, y: rowY(0), w: sideW, h: rowsH(1), text: badge, brightness: waiting || mark === 'run' || mark === 'ask' ? BRIGHT : DIM },
       ...time.boxes,
       // Chat sits between the title and the live line, so the newest activity is at the bottom, under the newest message.
       { slot: 'body', x: 0, y: rowY(1), w: TEXT_W, h: rowsH(rows), text: loading ? 'Loading…' : bottomAnchor(lit ? view.lines.map((l, i) => (i === at ? '' : l)) : view.lines, rows) || 'No messages yet.', brightness: lit ? DIM : MID },
@@ -1320,10 +1326,19 @@ export class GlassesController {
     return true
   }
 
-  /** While an alert shows, the menu offers to open what it is about. */
+  /** While an alert shows, the menu offers to open what it is about; otherwise a thread that waits on you. */
   private alertMenu(): Array<[number, string]> {
     const alert = this.activeAlert()
-    return alert?.action ? [[MENU_OPEN_ALERT, alert.action === 'usage' ? 'Open Usage' : `Open: ${alert.text.replace(/^\S+\s/, '')}`]] : []
+    if (alert?.action) return [[MENU_OPEN_ALERT, alert.action === 'usage' ? 'Open Usage' : `Open: ${alert.text.replace(/^\S+\s/, '')}`]]
+    const next = this.waitingThreads()[0]
+    return next ? [[MENU_OPEN_WAITING, `Open: ${next.title}`]] : []
+  }
+
+  /** Threads (pinned first, then other chats) that wait on you, apart from the one open now. */
+  private waitingThreads(): PinnedThread[] {
+    const open = this.screen === 'thread' ? this.current : null
+    return [...this.pinnedList, ...this.otherList].filter(t =>
+      markFor(t.status, t.needsInput, false) === 'ask' && !(open && open.machineId === t.machineId && open.id === t.id))
   }
 
   /** Canned replies in the thread menu: one tap sends the words. */
@@ -1797,6 +1812,9 @@ export class GlassesController {
         void this.togglePin()
       } else if (item === MENU_AUTO_READ) {
         void this.toggleAutoRead()
+      } else if (item === MENU_OPEN_WAITING) {
+        const next = this.waitingThreads()[0]
+        if (next) void this.open(next)
       } else if (item === MENU_OPEN_ALERT) {
         this.followAlert()
       } else if (item === MENU_ALLOW || item === MENU_DENY) {
