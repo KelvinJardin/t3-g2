@@ -95,6 +95,7 @@ const MENU_READ_LATEST = 15
 const MENU_READ_SCREEN = 16
 const MENU_STOP_READING = 17
 const MENU_AUTO_READ = 18
+const MENU_PIN = 19
 const IMAGE_NAME = 'image'
 
 /** A picture on a page: a PNG for the glasses' image container. */
@@ -1042,7 +1043,7 @@ export class GlassesController {
       ...(lit ? [{ slot: 'selected' as const, x: 0, y: rowY(1), w: TEXT_W, h: rowsH(rows), text: bottomAnchor(view.lines.map((l, i) => (i === at ? l : '')), rows), brightness: BRIGHT }] : []),
       ...this.barBoxes(bar, rowY(1), rowsH(rows)),
       { slot: 'status', x: 0, y: rowY(1 + rows), w: FULL_W, h: rowsH(1), text: fitWidth(status.text, FULL_W - 4), brightness: status.brightness },
-    ], [...this.readMenu(), ...this.voiceMenu(), ...this.alertMenu(), ...this.quickMenu()])
+    ], [...this.readMenu(), ...this.voiceMenu(), ...this.pinMenu(), ...this.alertMenu(), ...this.quickMenu()])
   }
 
   // --- answering ---------------------------------------------------------------------------
@@ -1361,6 +1362,26 @@ export class GlassesController {
     const what = speaker.state === 'loading' ? `${spinner(this.tick)} getting voice` : '▶ reading aloud'
     const more = this.readQueue.length ? ` (+${this.readQueue.length})` : ''
     return { text: `${what}${speaker.label ? ` · ${speaker.label}` : ''}${more}   2x: stop`, brightness: BRIGHT }
+  }
+
+  /** Pin or unpin the open thread, so it shows on (or leaves) the Pinned list. */
+  private pinMenu(): Array<[number, string]> {
+    if (!this.current || this.recorder.busy || this.hold) return []
+    const pinned = this.machineOf(this.current)?.isPinned(this.current.id)
+    return [[MENU_PIN, pinned ? 'Unpin thread' : 'Pin thread']]
+  }
+
+  private async togglePin() {
+    const thread = this.current
+    const machine = thread && this.machineOf(thread)
+    if (!thread || !machine) return
+    const pin = !machine.isPinned(thread.id)
+    try {
+      await machine.setPinned(thread.id, pin)
+      await this.showNotice(pin ? '● Pinned' : 'Unpinned', 2500)
+    } catch (error) {
+      await this.showNotice(error, 6000)
+    }
   }
 
   private async toggleAutoRead() {
@@ -1772,6 +1793,8 @@ export class GlassesController {
         void this.readAloud('screen')
       } else if (item === MENU_STOP_READING) {
         speaker.stop()
+      } else if (item === MENU_PIN) {
+        void this.togglePin()
       } else if (item === MENU_AUTO_READ) {
         void this.toggleAutoRead()
       } else if (item === MENU_OPEN_ALERT) {

@@ -46,6 +46,14 @@ export async function sendTextMessage(net: Net, session: Session, thread: Target
   await dispatchMessage(net, session, thread, text, [])
 }
 
+/** Pins or unpins a thread, as the pin in T3's sidebar does. A new pin goes at the end of the pinned list. */
+export async function setThreadPinned(net: Net, session: Session, threadId: string, pinned: boolean) {
+  if (!canOperate(session)) throw new ReadOnlyError()
+  await rpc(net, session, 'orchestration.dispatchCommand', pinned
+    ? { type: 'thread.pin', commandId: uuid(), threadId }
+    : { type: 'thread.unpin', commandId: uuid(), threadId })
+}
+
 export type RequestResponse =
   | { decision: string }
   | { answers: Record<string, string | string[]>; voiceByQuestionId?: Record<string, Uint8Array> }
