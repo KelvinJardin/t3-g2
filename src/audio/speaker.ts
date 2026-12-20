@@ -1,7 +1,7 @@
 import type { SpeechTimings, SpokenWord } from '../t3/readAloud'
 import { pcm16ToWav } from './wav'
 
-export type SpeakerState = 'idle' | 'loading' | 'playing'
+export type SpeakerState = 'idle' | 'loading' | 'playing' | 'paused'
 /** Why the last reading ended: it finished, someone stopped it, or it failed. */
 export type SpeakerEnd = 'ended' | 'stopped' | 'failed'
 
@@ -51,9 +51,12 @@ export class Speaker {
   private words: SpokenWord[] = []
   private duration: number | null = null
   private textLength = 0
+  /** Paused while the voice was still being made: start it paused. */
+  private pauseWhenReady = false
   private listeners = new Set<() => void>()
 
   get busy() { return this.state !== 'idle' }
+  get paused() { return this.state === 'paused' || (this.state === 'loading' && this.pauseWhenReady) }
   get ready() { return this.unlocked }
 
   onChange(listener: () => void): () => void {
@@ -74,6 +77,8 @@ export class Speaker {
     const audio = new Audio()
     audio.preload = 'auto'
     audio.addEventListener('playing', () => { if (audio.src.startsWith('http')) this.set('playing') })
+    // Paused from elsewhere (headphone button, the phone's media controls). Not the pause before 'ended'.
+    audio.addEventListener('pause', () => { if (audio.src.startsWith('http') && !audio.ended && this.state === 'playing') this.set('paused') })
     audio.addEventListener('ended', () => { if (audio.src.startsWith('http')) this.set('idle', 'ended') })
     audio.addEventListener('error', () => { if (audio.src.startsWith('http')) this.set('idle', 'failed') })
     this.audio = audio
@@ -99,7 +104,7 @@ export class Speaker {
    * has them, otherwise from how far through the audio it is. Null before that is known.
    */
   spokenOffset(): number | null {
-    if (this.state !== 'playing' || !this.audio) return null
+    if ((this.state !== 'playing' && this.state !== 'paused') || !this.audio) return null
     const at = this.audio.currentTime
     if (this.words.length) return offsetAt(this.words, at)
     return this.duration ? Math.min(1, at / this.duration) * this.textLength : null
@@ -131,6 +136,7 @@ export class Speaker {
     this.words = []
     this.duration = null
     this.textLength = text.length
+    this.pauseWhenReady = false
     this.label = label
     this.set('loading')
     let next: SpeechAudio
@@ -147,6 +153,11 @@ export class Speaker {
     audio.playbackRate = next.rate
     // Some web views reset the rate when a new source loads.
     audio.addEventListener('loadedmetadata', () => { audio.playbackRate = next.rate }, { once: true })
+    if (this.pauseWhenReady) {
+      this.pauseWhenReady = false
+      this.set('paused')
+      return
+    }
     try {
       await audio.play()
     } catch (error) {
@@ -160,8 +171,51 @@ export class Speaker {
     }
   }
 
+  /** Holds the voice where it is. While the voice is still being made, it starts paused. */
+  pause() {
+    if (this.state === 'loading') {
+      this.pauseWhenReady = true
+      for (const listener of this.listeners) listener()
+    } else if (this.state === 'playing' && this.audio) {
+      this.audio.pause()
+      this.set('paused')
+    }
+  }
+
+  /** Goes on from where it was paused. */
+  async resume(): Promise<void> {
+    if (this.state === 'loading') {
+      this.pauseWhenReady = false
+      for (const listener of this.listeners) listener()
+      return
+    }
+    if (this.state !== 'paused' || !this.audio) return
+    const mine = this.generation
+    const audio = this.audio
+    try {
+      await audio.play()
+      // 'playing' sets the state; some web views skip it when the data is already there.
+      if (mine === this.generation && this.state === 'paused' && !audio.paused) this.set('playing')
+    } catch (error) {
+      if (mine !== this.generation) return
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        this.unlocked = false
+        throw new Error('Tap "Turn on sound" in the phone app first.')
+      }
+      throw new Error('The phone could not play the audio.')
+    }
+  }
+
+  /** Pause when reading, resume when paused. */
+  togglePause(): Promise<void> {
+    if (this.paused) return this.resume()
+    this.pause()
+    return Promise.resolve()
+  }
+
   stop() {
     this.generation++
+    this.pauseWhenReady = false
     if (this.audio) {
       this.audio.pause()
       this.audio.removeAttribute('src')

@@ -1305,9 +1305,10 @@ export class GlassesController {
   }
 
   private readingRow() {
-    const what = speaker.state === 'loading' ? `${spinner(this.tick)} getting voice` : '▶ reading aloud'
+    const what = speaker.paused ? '❚❚ paused' : speaker.state === 'loading' ? `${spinner(this.tick)} getting voice` : '▶ reading aloud'
     const more = this.readQueue.length ? ` (+${this.readQueue.length})` : ''
-    return { text: `${what}${speaker.label ? ` · ${speaker.label}` : ''}${more}   2x: stop`, brightness: BRIGHT }
+    const tap = speaker.paused ? 'tap: resume' : 'tap: pause'
+    return { text: `${what}${speaker.label ? ` · ${speaker.label}` : ''}${more}   ${tap}  2x: stop`, brightness: BRIGHT }
   }
 
   private async toggleAutoRead() {
@@ -1736,6 +1737,12 @@ export class GlassesController {
 
     if (any(T.CLICK_EVENT)) {
       if (this.screen === 'status' && this.fleet.state.phase === 'unpaired') { void this.fleet.startDemo(); return }
+      // While reading aloud, a tap pauses the voice and the next tap resumes it (not over a question,
+      // where a tap picks the answer).
+      if (speaker.busy && this.screen !== 'answer') {
+        speaker.togglePause().catch(error => void this.showNotice(error, 6000))
+        return
+      }
       if (this.screen === 'list' && this.page === 'usage') void this.tapUsage()
       else if (this.screen === 'list' && this.page === 'dashboard') void this.tapDashboard()
       else if (this.screen === 'list' && this.page === 'tasks') void this.tapTasks()
