@@ -58,3 +58,36 @@ describe('Speaker pause', () => {
     expect(s.lastEnd).toBe('stopped')
   })
 })
+
+describe('Speaker and kept audio', () => {
+  it('played to the end: hands back the word timings so the audio can be kept', async () => {
+    const s = new Speaker()
+    const onEnded = vi.fn()
+    const timings = async () => ({ words: [{ start: 0, end: 5, startSeconds: 0, endSeconds: 0.4 }], done: true })
+    await s.speak('reply', 'hello', async () => ({ url: 'http://t3/a.mp3', rate: 1, timings, onEnded }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const audio = (s as unknown as { audio: FakeAudio }).audio
+    audio.ended = true
+    audio.dispatchEvent(new Event('ended'))
+    expect(onEnded).toHaveBeenCalledWith([{ start: 0, end: 5, startSeconds: 0, endSeconds: 0.4 }], undefined)
+    expect(s.state).toBe('idle')
+    expect(s.lastEnd).toBe('ended')
+  })
+
+  it('a kept copy (blob URL) plays like the stream, and is freed when stopped', async () => {
+    const s = new Speaker()
+    const release = vi.fn()
+    await s.speak('reply', 'hello', async () => ({ url: 'blob:kept', rate: 1, release }))
+    expect(s.state).toBe('playing')
+    s.stop()
+    expect(release).toHaveBeenCalledOnce()
+  })
+
+  it('stopped before the end: nothing is kept', async () => {
+    const s = new Speaker()
+    const onEnded = vi.fn()
+    await s.speak('reply', 'hello', async () => ({ url: 'http://t3/a.mp3', rate: 1, onEnded }))
+    s.stop()
+    expect(onEnded).not.toHaveBeenCalled()
+  })
+})

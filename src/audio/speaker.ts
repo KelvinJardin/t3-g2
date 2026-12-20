@@ -10,6 +10,10 @@ export interface SpeechAudio {
   url: string
   rate: number
   timings?: (after: number) => Promise<SpeechTimings>
+  /** Called once the audio has played to the end, with its word timings (empty unless all arrived). */
+  onEnded?: (words: SpokenWord[], durationSeconds?: number) => void
+  /** Frees the audio (a kept copy's object URL) once it is no longer played. */
+  release?: () => void
 }
 
 /** A tenth of a second of silence, played from a phone tap so later playback is allowed. */
@@ -49,6 +53,10 @@ export class Speaker {
   /** Bumped by every start and stop, so a synthesis that finishes after a stop is not played. */
   private generation = 0
   private words: SpokenWord[] = []
+  /** The server has sent all the word timings. */
+  private timingsDone = false
+  /** What is loaded in the player now. */
+  private current: SpeechAudio | null = null
   private duration: number | null = null
   private textLength = 0
   /** Paused while the voice was still being made: start it paused. */
@@ -76,11 +84,21 @@ export class Speaker {
     if (this.audio) return this.audio
     const audio = new Audio()
     audio.preload = 'auto'
-    audio.addEventListener('playing', () => { if (audio.src.startsWith('http')) this.set('playing') })
+    // A reply's audio: the server's stream (http) or a kept copy (blob). Not the unlock silence (data).
+    const speech = () => audio.src.startsWith('http') || audio.src.startsWith('blob:')
+    audio.addEventListener('playing', () => { if (speech()) this.set('playing') })
     // Paused from elsewhere (headphone button, the phone's media controls). Not the pause before 'ended'.
-    audio.addEventListener('pause', () => { if (audio.src.startsWith('http') && !audio.ended && this.state === 'playing') this.set('paused') })
-    audio.addEventListener('ended', () => { if (audio.src.startsWith('http')) this.set('idle', 'ended') })
-    audio.addEventListener('error', () => { if (audio.src.startsWith('http')) this.set('idle', 'failed') })
+    audio.addEventListener('pause', () => { if (speech() && !audio.ended && this.state === 'playing') this.set('paused') })
+    audio.addEventListener('ended', () => {
+      if (!speech()) return
+      const done = this.current
+      if (done?.onEnded) {
+        const seconds = Number.isFinite(audio.duration) ? audio.duration : this.duration ?? undefined
+        done.onEnded(this.timingsDone ? [...this.words] : [], seconds)
+      }
+      this.set('idle', 'ended')
+    })
+    audio.addEventListener('error', () => { if (speech()) this.set('idle', 'failed') })
     this.audio = audio
     return audio
   }
@@ -118,7 +136,7 @@ export class Speaker {
         if (mine !== this.generation) return
         this.words.push(...next.words)
         if (next.durationSeconds) this.duration = next.durationSeconds
-        if (next.done) return
+        if (next.done) { this.timingsDone = true; return }
       } catch {
         failures++
         await new Promise(resolve => setTimeout(resolve, 1000))
@@ -133,7 +151,9 @@ export class Speaker {
   async speak(label: string, text: string, source: () => Promise<SpeechAudio>): Promise<void> {
     const mine = ++this.generation
     this.element().pause()
+    this.releaseCurrent()
     this.words = []
+    this.timingsDone = false
     this.duration = null
     this.textLength = text.length
     this.pauseWhenReady = false
@@ -146,7 +166,8 @@ export class Speaker {
       if (mine === this.generation) this.set('idle', 'failed')
       throw error
     }
-    if (mine !== this.generation) return
+    if (mine !== this.generation) { next.release?.(); return }
+    this.current = next
     if (next.timings) void this.track(mine, next.timings)
     const audio = this.element()
     audio.src = next.url
@@ -213,6 +234,11 @@ export class Speaker {
     return Promise.resolve()
   }
 
+  private releaseCurrent() {
+    this.current?.release?.()
+    this.current = null
+  }
+
   stop() {
     this.generation++
     this.pauseWhenReady = false
@@ -221,6 +247,7 @@ export class Speaker {
       this.audio.removeAttribute('src')
       this.audio.load()
     }
+    this.releaseCurrent()
     this.set('idle', 'stopped')
   }
 }

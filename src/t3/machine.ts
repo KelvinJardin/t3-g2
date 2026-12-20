@@ -11,6 +11,7 @@ import { isBusy, isGlassesThread, isOtherThread, toPinned } from './pinned'
 import { rpc, warmRpc } from './rpc'
 import { parseServerConfig, type ServerConfig } from './serverConfig'
 import { setThreadPinned, respondToRequest, sendTextMessage, sendVoiceMessage, type RequestResponse } from './send'
+import { speechCache, speechKey } from '../audio/speechCache'
 import { chooseSpeech, readCatalog, readTimings, startSpeech, type SpeechCatalog, type SynthesisProvider } from './readAloud'
 import type { SpeechAudio } from '../audio/speaker'
 import type { ReadAloudSettings } from '../settings'
@@ -364,8 +365,36 @@ export class Machine {
     if (!settings.enabled) throw new Error('Read aloud is off. Turn it on in the phone app.')
     const provider = settings.provider
     const choice = chooseSpeech(await this.speechCatalog(provider), settings)
+    const cache = speechCache()
+    const key = speechKey({ origin: this.session.origin, provider, model: choice.model, voice: choice.voice, speed: choice.speed, text })
+    const kept = await cache.lookup(key, choice.rate)
+    if (kept) return kept
     const { url, token } = await this.guard(() => startSpeech(this.net, this.session, provider, text, choice))
-    return { url, rate: choice.rate, timings: after => readTimings(this.net, this.session, token, after) }
+    return {
+      url,
+      rate: choice.rate,
+      timings: after => readTimings(this.net, this.session, token, after),
+      // Played to the end: keep a copy for an hour, so reading it again asks the server for nothing.
+      onEnded: (words, seconds) => { void cache.save(key, url, u => this.fetchAudio(u), words, seconds) },
+    }
+  }
+
+  /** A finished speech's MP3, read again from its URL; null when the server no longer has it. */
+  private fetchAudio(url: string): Promise<Blob | null> {
+    // XMLHttpRequest, not net.fetch: inside the Even app fetch is a native bridge that may not carry
+    // binary bodies. The audio URL needs no headers and the server allows any origin.
+    return new Promise(resolve => {
+      const xhr = new XMLHttpRequest()
+      xhr.open('GET', url)
+      xhr.responseType = 'blob'
+      xhr.timeout = 60_000
+      xhr.onload = () => {
+        const blob = xhr.status === 200 ? (xhr.response as Blob | null) : null
+        resolve(blob && blob.size ? new Blob([blob], { type: 'audio/mpeg' }) : null)
+      }
+      xhr.onerror = xhr.ontimeout = () => resolve(null)
+      xhr.send()
+    })
   }
 
   /** The newest reply in a thread, read fresh from the server; none if you have written since. */
