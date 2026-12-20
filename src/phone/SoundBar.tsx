@@ -4,7 +4,7 @@ import { speaker } from '../audio/speaker'
 
 /** Re-renders when the speaker starts, stops, or is turned on. */
 export function useSpeaker() {
-  useSyncExternalStore(listener => speaker.onChange(listener), () => `${speaker.state}|${speaker.ready}`)
+  useSyncExternalStore(listener => speaker.onChange(listener), () => `${speaker.state}|${speaker.paused}|${speaker.ready}`)
   return speaker
 }
 
@@ -17,8 +17,11 @@ export function SoundBar() {
   if (s.busy) {
     return (
       <div className="mt-3 flex items-center justify-between gap-3 bg-surface px-4 py-2">
-        <span className="text-[13px]">{s.state === 'loading' ? 'Getting the voice…' : `Reading aloud${s.label ? `: ${s.label}` : ''}`}</span>
-        <Button size="sm" variant="secondary" onClick={() => s.stop()}>Stop</Button>
+        <span className="text-[13px]">{s.paused ? `Paused${s.label ? `: ${s.label}` : ''}` : s.state === 'loading' ? 'Getting the voice…' : `Reading aloud${s.label ? `: ${s.label}` : ''}`}</span>
+        <div className="flex gap-2">
+          <Button size="sm" variant="secondary" onClick={() => void s.togglePause().catch(() => {})}>{s.paused ? 'Resume' : 'Pause'}</Button>
+          <Button size="sm" variant="secondary" onClick={() => s.stop()}>Stop</Button>
+        </div>
       </div>
     )
   }
