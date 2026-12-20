@@ -2,7 +2,7 @@
   "package_id": "com.kelvinjardin.t3g2",
   "edition": "202601",
   "name": "t3code",
-  "version": "0.1.39",
+  "version": "0.1.40",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
