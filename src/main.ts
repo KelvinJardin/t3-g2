@@ -52,6 +52,9 @@ if (hash.get('permodel') === 'off') await fleet.updateSettings({ perModelLimits:
 const startPage = hash.get('page')
 if (startPage && fleet.state.settings.pages.includes(startPage as never)) await fleet.updateSettings({ startPage: startPage as never })
 
+// Removes read-aloud audio kept over an hour, each time the app opens.
+void import('./audio/speechCache').then(m => m.speechCache())
+
 if (bridge) await new GlassesController(sdk, bridge, fleet, store).start()
 
 // #open=<thread id> does what tapping that thread on the phone page does (for testing the handoff).

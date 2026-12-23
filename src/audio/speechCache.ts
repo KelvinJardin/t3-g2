@@ -3,14 +3,18 @@ import type { SpeechAudio } from './speaker'
 
 /** How long a read reply's audio is kept on the phone. */
 export const KEEP_MS = 60 * 60 * 1000
-/** At most this many replies are kept, so a busy hour cannot fill the phone. */
-export const MAX_ENTRIES = 30
+/** At most this many replies are kept. */
+export const MAX_ENTRIES = 5
+/** And at most this much audio in all, so long replies cannot fill the phone. */
+export const MAX_BYTES = 50 * 1024 * 1024
 
 export interface CachedSpeech {
   key: string
   /** When it was saved (ms since epoch). */
   at: number
   audio: Blob
+  /** The audio's size in bytes. */
+  size: number
   /** Word timings, empty when the server did not give them all. */
   words: SpokenWord[]
   duration?: number
@@ -20,15 +24,19 @@ export interface CachedSpeech {
 export interface SpeechStore {
   get(key: string): Promise<CachedSpeech | undefined>
   put(entry: CachedSpeech): Promise<void>
-  all(): Promise<{ key: string; at: number }[]>
+  all(): Promise<StoredRow[]>
   remove(keys: string[]): Promise<void>
 }
+
+export interface StoredRow { key: string; at: number; size: number }
+
+const row = ({ key, at, size, audio }: CachedSpeech): StoredRow => ({ key, at, size: size ?? audio.size })
 
 export class MemoryStore implements SpeechStore {
   private entries = new Map<string, CachedSpeech>()
   async get(key: string) { return this.entries.get(key) }
   async put(entry: CachedSpeech) { this.entries.set(entry.key, entry) }
-  async all() { return [...this.entries.values()].map(({ key, at }) => ({ key, at })) }
+  async all() { return [...this.entries.values()].map(row) }
   async remove(keys: string[]) { for (const key of keys) this.entries.delete(key) }
 }
 
@@ -59,7 +67,7 @@ export class IdbStore implements SpeechStore {
   async put(entry: CachedSpeech) { await request((await this.store('readwrite')).put(entry)) }
   async all() {
     const rows = await request<CachedSpeech[]>((await this.store('readonly')).getAll())
-    return rows.map(({ key, at }) => ({ key, at }))
+    return rows.map(row)
   }
   async remove(keys: string[]) {
     const store = await this.store('readwrite')
@@ -104,8 +112,8 @@ export class SpeechCache {
   async save(key: string, url: string, fetchAudio: AudioFetch, words: SpokenWord[], duration?: number): Promise<boolean> {
     try {
       const audio = await fetchAudio(url)
-      if (!audio || !audio.size) return false
-      await this.store.put({ key, at: this.now(), audio, words, duration })
+      if (!audio || !audio.size || audio.size > MAX_BYTES) return false
+      await this.store.put({ key, at: this.now(), audio, size: audio.size, words, duration })
       await this.prune()
       return true
     } catch {
@@ -113,12 +121,18 @@ export class SpeechCache {
     }
   }
 
-  /** Removes what is over an hour old, then the oldest past MAX_ENTRIES. */
+  /** Removes what is over an hour old, then the oldest past MAX_ENTRIES or past MAX_BYTES in all. */
   async prune(): Promise<void> {
     try {
       const rows = (await this.store.all()).sort((a, b) => b.at - a.at)
       const now = this.now()
-      const old = rows.filter((row, i) => now - row.at > KEEP_MS || i >= MAX_ENTRIES).map(row => row.key)
+      let kept = 0
+      let bytes = 0
+      const old: string[] = []
+      for (const r of rows) {
+        if (now - r.at > KEEP_MS || kept >= MAX_ENTRIES || bytes + r.size > MAX_BYTES) old.push(r.key)
+        else { kept++; bytes += r.size }
+      }
       if (old.length) await this.store.remove(old)
     } catch {
       // Nothing to do: the next save tries again.
@@ -137,7 +151,7 @@ function openStore(): SpeechStore {
 
 let shared: SpeechCache | null = null
 
-/** One cache for the app, opened on first use. Old entries are removed as it opens. */
+/** One cache for the app, opened on first use (main.ts opens it at start). Old entries are removed as it opens. */
 export function speechCache(): SpeechCache {
   if (!shared) {
     shared = new SpeechCache(openStore())

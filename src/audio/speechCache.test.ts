@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { KEEP_MS, MAX_ENTRIES, MemoryStore, SpeechCache, speechKey } from './speechCache'
+import { KEEP_MS, MAX_BYTES, MAX_ENTRIES, MemoryStore, SpeechCache, speechKey } from './speechCache'
 
 const words = [{ start: 0, end: 5, startSeconds: 0, endSeconds: 0.4 }, { start: 6, end: 11, startSeconds: 0.5, endSeconds: 0.9 }]
 const mp3 = async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mpeg' })
@@ -46,6 +46,18 @@ describe('SpeechCache', () => {
     for (let i = 0; i <= MAX_ENTRIES; i++) { now = i; await cache.save(key(`r${i}`), 'u', mp3, []) }
     expect((await store.all()).length).toBe(MAX_ENTRIES)
     expect(await cache.lookup(key('r0'), 1)).toBeNull()
+  })
+
+  it('keeps at most MAX_BYTES of audio in all, newest first', async () => {
+    let now = 0
+    const store = new MemoryStore()
+    const cache = new SpeechCache(store, () => now)
+    const big = async () => new Blob([new Uint8Array(20 * 1024 * 1024)])
+    for (let i = 0; i < 3; i++) { now = i; await cache.save(key(`b${i}`), 'u', big, []) }
+    const rows = await store.all()
+    expect(rows.map(r => r.key)).toEqual([key('b1'), key('b2')])
+    expect(rows.reduce((n, r) => n + r.size, 0)).toBeLessThanOrEqual(MAX_BYTES)
+    expect(await cache.save(key('huge'), 'u', async () => new Blob([new Uint8Array(MAX_BYTES + 1)]), [])).toBe(false)
   })
 
   it('saves nothing when the server no longer has the audio', async () => {
